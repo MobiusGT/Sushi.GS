@@ -92,18 +92,6 @@
   - Installs and updates `uv`, managed Python 3.13, `sushi-batch` (+ `sushi-sub-next`), and standalone Apple Silicon `ffmpeg`/`ffprobe` directly inside `~/Library/Application Support/Sushi.GS/`, plus optional `mkvmerge`, `opusenc`, and guided `aegisub-cli` setup.
 
 ---
-
-## How Sushi.GS Compares
-
-| Tool | macOS Apple Silicon | Native GUI | Batch Modes | Setup |
-| :--- | :--- | :--- | :--- | :--- |
-| **Sushi.GS** | Yes (`arm64`, macOS 26+) | Native macOS SwiftUI | Single Episode, Auto Batch, Manual Batch, Auto Mux, Manual Mux | `.dmg` + 1-click in-app installer (`uv`, `sushi-batch`, `ffmpeg`, `mkvmerge`) |
-| **[`C1fer/sushi-batch`](https://github.com/C1fer/sushi-batch)** | Via Python 3.13+ | Cross-platform PyQt / CLI | Folder auto-batch + MKV merge & audio encode | Manual Python / `uv` + FFmpeg / MKVToolNix setup |
-| **`SubtitleSynchroLauncher`** | No (Windows only) | Windows GUI | Batch launcher wrapper | Windows binary + manual tool paths |
-| **[`tp7/Sushi`](https://github.com/tp7/Sushi)** | Legacy (unmaintained Python) | CLI only | Single-file CLI (manual scripting) | Manual Python / OpenCV / FFmpeg setup |
-| **`Sushi.Net`** | Via .NET runtime / build | CLI only | Single-file CLI (manual scripting) | Manual .NET + FFmpeg / MKVToolNix setup |
-
----
 ## Installation
 
 Requires an **Apple Silicon Mac running macOS 26+**.
