@@ -121,6 +121,7 @@ scripts/build_dmg.sh
 
 - **Sushi ecosystem:** [`C1fer/sushi-batch`](https://github.com/C1fer/sushi-batch) · [`C1fer/sushi-next`](https://github.com/C1fer/sushi-next) (`sushi-sub-next`) · [`FichteFoll/Sushi`](https://github.com/FichteFoll/Sushi) (`sushi-sub`) · [`tp7/Sushi`](https://github.com/tp7/Sushi) (original script)
 - **Runtime & optional tools:** [`uv`](https://github.com/astral-sh/uv) · [`FFmpeg` / `FFprobe`](https://ffmpeg.org/) · [`MKVToolNix`](https://mkvtoolnix.download/) (`mkvmerge`) · [`opus-tools`](https://opus-codec.org/) (`opusenc`) · [`Aegisub-CLI`](https://github.com/TypesettingTools/Aegisub)
+- **User Interface inspiration:** [`machinewu/SubtitleSynchroLauncher`](https://github.com/machinewu/SubtitleSynchroLauncher)
 
 ## AI Disclosure
 
