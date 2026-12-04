@@ -72,6 +72,41 @@ struct ContentView: View {
                             }
                             .disabled(model.isRunning || model.manualColumns.isEmpty)
                             .help("Clear all columns in Manual Batch")
+                        } else if model.sidebar == .autoMux {
+                            Button("Add Video Folder", systemImage: "folder.badge.plus") {
+                                model.pickAutoMuxVideoFolder(replaceExisting: !model.isAutoMuxInQueueStage)
+                            }
+                            .disabled(model.isRunning)
+                            .help("Add a Video Media Folder for Auto Mux")
+
+                            Button("Add Subtitle Folder", systemImage: "captions.bubble") {
+                                model.pickAutoMuxSubtitleFolder(trackIndex: 0, replaceExisting: !model.isAutoMuxInQueueStage)
+                            }
+                            .disabled(model.isRunning)
+                            .help("Add a Subtitle Track Folder for Auto Mux")
+
+                            Button("Add Attachments", systemImage: "paperclip") {
+                                model.pickAutoMuxAttachmentFiles()
+                            }
+                            .disabled(model.isRunning)
+                            .help("Add font or auxiliary attachment files applied to every muxed MKV")
+                        } else if model.sidebar == .manualMux {
+                            Button("Choose Folder", systemImage: "folder") {
+                                model.chooseManualMuxBrowserFolder()
+                            }
+                            .help("Choose a root folder for the Manual Mux File Browser")
+
+                            Button("Add Attachments", systemImage: "paperclip") {
+                                model.pickManualMuxAttachmentFiles()
+                            }
+                            .disabled(model.isRunning)
+                            .help("Add font or auxiliary attachment files applied to every muxed MKV")
+
+                            Button("Clear All", systemImage: "arrow.counterclockwise") {
+                                model.requestClearManualMux()
+                            }
+                            .disabled(model.isRunning || (model.manualMuxColumns.isEmpty && model.manualMuxAttachments.isEmpty))
+                            .help("Clear all columns and attachments in Manual Mux")
                         }
                     }
 
@@ -82,15 +117,15 @@ struct ContentView: View {
                             Button(model.isPaused ? "Resume" : "Pause", systemImage: model.isPaused ? "play.fill" : "pause.fill") {
                                 model.togglePauseQueue()
                             }
-                            .help("Pause or resume batch queue (Option-Command-P)")
+                            .help("Pause or resume active queue (Option-Command-P)")
 
                             Button("Cancel", systemImage: "stop.fill") {
                                 model.cancelActiveJob()
                             }
                             .disabled(model.isCancelling)
-                            .help("Cancel the active operation and clean temporary files (Command-Period)")
+                            .help("Cancel the active operation and clean temporary or partial files (Command-Period)")
                         } else {
-                            Button("Run Sync", systemImage: "play.fill") {
+                            Button(model.sidebar.isMuxTab ? "Run Mux" : "Run Sync", systemImage: "play.fill") {
                                 model.runPrimaryAction()
                             }
                             .disabled(!canRunToolbarAction)
@@ -130,6 +165,10 @@ struct ContentView: View {
             BatchQueueView()
         case .manualBatch:
             ManualBatchView()
+        case .autoMux:
+            AutoMuxView()
+        case .manualMux:
+            ManualMuxView()
         case .dependencies:
             DependenciesView()
         }
@@ -145,8 +184,15 @@ struct ContentView: View {
                 && model.dependencies.allRequiredReady
         case .manualBatch:
             model.manualJobs.contains(where: \.hasPairedFiles) && model.dependencies.allRequiredReady
+        case .autoMux:
+            model.isAutoMuxInQueueStage
+                && model.autoMuxJobs.contains(where: { $0.isRunnable(hasBatchAttachments: !model.autoMuxAttachments.isEmpty) })
+                && model.dependencies.isMKVMergeReady
+        case .manualMux:
+            model.manualMuxJobs.contains(where: { $0.isRunnable(hasBatchAttachments: !model.manualMuxAttachments.isEmpty) })
+                && model.dependencies.isMKVMergeReady
         case .dependencies:
-            !model.dependencies.isBusy && !model.dependencies.allRequiredReady
+            !model.dependencies.isBusy && model.dependencies.shouldShowMissingRequiredWarning
         }
     }
 
@@ -155,6 +201,8 @@ struct ContentView: View {
         case .singleEpisode: "Sync the current episode (Command-R)"
         case .autoBatch: "Start the Auto Batch synchronization queue (Command-R)"
         case .manualBatch: "Start the Manual Batch synchronization queue (Command-R)"
+        case .autoMux: "Start the Auto Mux MKV batch queue (Command-R)"
+        case .manualMux: "Start the Manual Mux MKV batch queue (Command-R)"
         case .dependencies: "Install required dependencies"
         }
     }
@@ -193,10 +241,43 @@ struct ContentView: View {
                 return ("\(complete)/\(total)", Surfaces.statusWarning)
             }
             return nil
+        case .autoMux:
+            let warned = model.autoMuxJobs.filter { $0.status == .warned }.count
+            if warned > 0 {
+                return ("\(warned)!", Surfaces.statusWarning)
+            }
+            if model.isAutoMuxInQueueStage && !model.autoMuxJobs.isEmpty {
+                return ("\(model.autoMuxJobs.count)", .secondary)
+            }
+            let ready = (model.hasStagedAutoMuxVideos ? 1 : 0) + model.autoMuxSubtitleSlots.filter(\.isReady).count
+            let total = 1 + model.autoMuxSubtitleSlots.count
+            if ready > 0 && ready < total {
+                return ("\(ready)/\(total)", Palette.accentText)
+            }
+            return nil
+        case .manualMux:
+            let warned = model.manualMuxJobs.filter { $0.status == .warned }.count
+            if warned > 0 {
+                return ("\(warned)!", Surfaces.statusWarning)
+            }
+            let total = model.manualMuxColumns.rowCount
+            if total > 0 {
+                let ready = model.manualMuxColumns.readyRowCount(hasBatchAttachments: !model.manualMuxAttachments.isEmpty)
+                if ready == total {
+                    return ("\(ready)", .secondary)
+                }
+                return ("\(ready)/\(total)", Surfaces.statusWarning)
+            }
+            return nil
         case .dependencies:
-            let missing = model.dependencies.missingRequiredDependencies.count
-            if missing > 0 {
-                return ("\(missing)", Surfaces.statusWarning)
+            // Strictly quiet while initial startup check is still in progress.
+            guard model.dependencies.hasCompletedInitialCheck else { return nil }
+            let missingRequired = model.dependencies.confirmedMissingRequiredDependencies.count
+            if missingRequired > 0 {
+                return ("\(missingRequired)", Surfaces.statusWarning)
+            }
+            if model.sidebar.isMuxTab && model.dependencies.shouldShowMissingMKVMergeWarning {
+                return ("1", Surfaces.statusWarning)
             }
             return nil
         }

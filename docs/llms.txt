@@ -5,14 +5,14 @@
 ## Quick Facts
 
 - **App Name:** Sushi.GS (window title: Gas Station Sushi)
-- **Current Version:** `0.1.1` (build `2`)
+- **Current Version:** `0.2.0` (build `3`)
 - **Platform:** macOS 26+ on Apple Silicon (`arm64`)
 - **License:** MIT (open source)
-- **Download:** `Sushi.GS-0.1.1-arm64.dmg` (+ `.sha256`) on GitHub Releases
+- **Download:** `Sushi.GS-0.2.0-arm64.dmg` (+ `.sha256`) on GitHub Releases
 - **Website:** https://mobiusgt.github.io/Sushi.GS/
 - **Repository:** https://github.com/MobiusGT/Sushi.GS
 - **Releases:** https://github.com/MobiusGT/Sushi.GS/releases
-- **v0.1.1 Release:** https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.1.1
+- **v0.2.0 Release:** https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.2.0
 
 ## What Sushi.GS Solves
 
@@ -23,7 +23,9 @@ Sushi.GS brings the Sushi dual-audio subtitle synchronization workflow to macOS 
 1. **Single Episode (`⌘1`):** Drag-and-drop Source media, Target media, and embedded or external subtitles; pick exact Source/Target audio tracks inspected by `ffprobe` / `mkvmerge`; adjust Sushi flags (`24 kHz HQ`, `Window`, `Max Window`, `Keyframes`, `Chapters`) inline.
 2. **Auto Batch (`⌘2`):** Supports both **Embedded** (2-folder: Source Media + Target Media) and **External** (3-folder: Source Media + Target Media + Subtitle Folder, including nested subfolders and symlinks) pairing. Uses a strict season-safe multi-tier cascade that handles `S##E##`, fansub naming (`[Moozzi2] Show - 01`), and arbitrarily zero-padded BDMV files (`[Stardust] 00001.mkv`, `[Stardust] 00001 complete++.ass`), auto-verifies exact filename matches, isolates numbered extras (`Menu`, `PV`, `CM`, `NCOP`, `NCED`, `OVA`), and labels missing files clearly as `"No match found"`.
 3. **Manual Batch (`⌘3`):** Strict row-by-row index pairing (`#1`…`#N`) with zero filename/regex auto-matching, featuring an inverted-L (`Γ`) native File Browser (Back/Forward/Up history, breadcrumbs, search, `All`/`Video`/`Subtitles` filter pills, type-locked multi-select drag-and-drop) and resizable, scroll-synchronized Source Video, optional Source Subtitles, and Target Video columns with blank-slot insertion.
-4. **Dependencies (`⌘4`):** Zero-terminal in-app manager that installs and updates `uv`, managed Python 3.13, `C1fer/sushi-batch` + `C1fer/sushi-next`, standalone Apple Silicon `ffmpeg`/`ffprobe`, optional `mkvmerge` and `opusenc`, and guided `aegisub-cli` setup inside `~/Library/Application Support/Sushi.GS/`.
+4. **Auto Mux (`⌘4`):** Additive MKV batch muxing without retiming via `mkvmerge`, reusing the season-safe multi-tier pairing engine across videos + 1 or more subtitle tracks (each with Language, Default, Forced, and optional Track Name metadata) plus shared Batch Attachments (1-layer-deep folder scan, duplicate protection, attachment-only muxing supported).
+5. **Manual Mux (`⌘5`):** Inverted-L (`Γ`) native File Browser (`All`/`Video`/`Subtitles`/`Attachments` filter pills and type-locked multi-selection) alongside resizable, scroll-synchronized Video and 1..N Subtitle columns (with per-column metadata popovers) and a Batch Attachments drop strip.
+6. **Dependencies (`⌘6`):** Silent background startup check with zero-terminal one-click install/update for `uv`, managed Python 3.13, `C1fer/sushi-batch` + `C1fer/sushi-next`, standalone Apple Silicon `ffmpeg`/`ffprobe`, optional `mkvmerge` and `opusenc`, and guided `aegisub-cli` setup inside `~/Library/Application Support/Sushi.GS/`.
 
 ## Post-Sync Pipeline & Diagnostics
 
@@ -43,10 +45,10 @@ Sushi.GS brings the Sushi dual-audio subtitle synchronization workflow to macOS 
 
 ## Installation (macOS 26+ Apple Silicon)
 
-1. Download `Sushi.GS-0.1.1-arm64.dmg` from https://github.com/MobiusGT/Sushi.GS/releases.
+1. Download `Sushi.GS-0.2.0-arm64.dmg` from https://github.com/MobiusGT/Sushi.GS/releases.
 2. Open the `.dmg` and drag `Sushi.GS.app` to `/Applications`.
 3. Launch `Sushi.GS` (if Gatekeeper warns on ad-hoc signed builds, click **Open Anyway** in System Settings → Privacy & Security or run `xattr -cr /Applications/Sushi.GS.app`).
-4. Click **Install Required Dependencies** in **Dependencies (`⌘4`)**.
+4. Click **Install Required Dependencies** in **Dependencies (`⌘6`)**.
 
 ## Upstream Credits & Lineage
 

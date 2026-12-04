@@ -38,6 +38,11 @@ enum SushiHelpText {
     static let subtitleModeSwitch = "Embedded uses subtitle tracks inside Source videos; External pairs standalone .ass, .srt, .ssa, .sub, or .vtt subtitle files."
     static let embeddedSubtitlesMode = "Use subtitle tracks embedded inside the Source video files."
     static let externalSubtitlesMode = "Pair standalone .ass, .srt, .ssa, .sub, or .vtt files from an external subtitle folder."
+    static let muxTrackLanguage = "ISO 639-2 or BCP-47 language code passed to MKVMerge (--language 0:<code>)."
+    static let muxTrackDefault = "Mark this subtitle track as the default track in the muxed MKV (--default-track-flag 0:1 vs 0:0)."
+    static let muxTrackForced = "Mark this subtitle track as forced display, e.g. for Signs & Songs (--forced-display-flag 0:1 vs 0:0)."
+    static let muxTrackName = "Optional track title passed to MKVMerge (--track-name 0:<name>) when non-empty."
+    static let batchAttachments = "Files listed here are attached to every muxed MKV in the queue. Folders scan immediate top-level files only (1 layer deep); duplicates already inside a video are skipped."
 }
 
 /// Robust macOS Finder drag-and-drop URL loader supporting both `public.file-url`
@@ -354,9 +359,11 @@ struct InlineSyncOptionsStrip: View {
 
 struct JobStatusBadge: View {
     let status: JobStatus
+    var successLabel: String = "Synced"
 
     var body: some View {
-        Label(status.displayName, systemImage: status.symbolName)
+        let label = status == .succeeded ? successLabel : status.displayName
+        Label(label, systemImage: status.symbolName)
             .font(.caption.weight(.medium))
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, Space.sm)
@@ -491,6 +498,42 @@ struct MissingDependenciesBanner: View {
                 .controlSize(.small)
                 .disabled(isInstalling)
                 .hoverDescription("Download and configure uv, Python 3.13, sushi-batch, FFmpeg, and FFprobe")
+        }
+        .padding(Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Surfaces.warningBannerFill, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(Surfaces.warningBannerBorder.opacity(0.45), lineWidth: 1)
+        )
+    }
+}
+
+struct MissingMKVMergeBanner: View {
+    let isInstalling: Bool
+    let onInstall: () -> Void
+    let onOpenDependencies: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.md) {
+            Image(systemName: "film.stack")
+                .foregroundStyle(Surfaces.statusWarning)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("MKVMerge is required for MKV muxing")
+                    .font(.headline)
+                Text("Install MKVMerge (MKVToolNix) directly in Gas Station Sushi — Sushi and FFmpeg are not required for Mux tabs.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Manage…", action: onOpenDependencies)
+                .controlSize(.small)
+                .hoverDescription("Open the Dependencies workspace to inspect or pick a custom mkvmerge binary")
+            Button("Install MKVMerge", action: onInstall)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(isInstalling)
+                .hoverDescription("Download and install MKVToolNix (mkvmerge) into Application Support")
         }
         .padding(Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)

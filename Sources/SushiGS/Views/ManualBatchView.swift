@@ -220,9 +220,9 @@ struct ManualBatchView: View {
         @Bindable var model = model
 
         VStack(alignment: .leading, spacing: Space.md) {
-            if !model.dependencies.allRequiredReady {
+            if model.dependencies.shouldShowMissingRequiredWarning {
                 MissingDependenciesBanner(
-                    missingCount: model.dependencies.missingRequiredDependencies.count,
+                    missingCount: model.dependencies.confirmedMissingRequiredDependencies.count,
                     isInstalling: model.dependencies.isBusy,
                     onInstall: { Task { await model.dependencies.installAllRequired(config: model.config) } },
                     onOpenDependencies: { model.sidebar = .dependencies }
@@ -242,7 +242,7 @@ struct ManualBatchView: View {
                     .gridProbe("manualSyncOptions", area: "manual")
             }
             .padding(.horizontal, Space.margin)
-            .padding(.top, model.dependencies.allRequiredReady ? Space.md : 0)
+            .padding(.top, model.dependencies.shouldShowMissingRequiredWarning ? 0 : Space.md)
 
             VStack(spacing: 0) {
                 Divider()
@@ -1227,7 +1227,7 @@ private struct ManualFileBrowserNavBar: View {
 
             // All / Video / Subtitles filter pills
             HStack(spacing: Space.xs) {
-                ForEach(FileBrowserFilter.allCases) { filter in
+                ForEach(FileBrowserFilter.syncFilters) { filter in
                     let selected = model.manualBrowserFilter == filter
                     Button(filter.displayName) {
                         model.manualBrowserFilter = filter
@@ -1268,7 +1268,8 @@ private struct ManualFileBrowserNavBar: View {
         switch filter {
         case .all: "Show all files and folders in the File Browser"
         case .video: "Show only supported video and audio media files"
-        case .subtitles: "Show only .ass, .srt, and .ssa subtitle files"
+        case .subtitles: "Show only .ass, .srt, .ssa, .sub, and .vtt subtitle files"
+        case .attachments: "Show only font and attachment files"
         }
     }
 
@@ -1555,6 +1556,7 @@ private struct ManualFileBrowserListPane: View {
         switch entry.kind {
         case .folder: return AnyShapeStyle(Palette.accentText)
         case .subtitle: return AnyShapeStyle(Surfaces.statusRunning)
+        case .attachment: return AnyShapeStyle(Surfaces.statusWarning)
         case .media: return AnyShapeStyle(.secondary)
         case .other: return AnyShapeStyle(.tertiary)
         }
@@ -2251,8 +2253,9 @@ private struct ManualEmptyColumnPlaceholder: View {
 
 // MARK: - Interactive Resizable Column Divider
 
-private struct ColumnResizeDivider: View {
+struct ColumnResizeDivider: View {
     let height: CGFloat
+    var coordinateSpaceName: String = "manualBatchColumns"
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: () -> Void
     let onDoubleClickReset: () -> Void
@@ -2289,7 +2292,7 @@ private struct ColumnResizeDivider: View {
                         onDoubleClickReset()
                     }
                     .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .named("manualBatchColumns"))
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named(coordinateSpaceName))
                             .onChanged { value in
                                 isDragging = true
                                 onDragChanged(value.translation.width)
@@ -2306,7 +2309,7 @@ private struct ColumnResizeDivider: View {
 
 // MARK: - Drag Preview & Finder Multi-URL Collector
 
-private struct DragBadgePreview: View {
+struct DragBadgePreview: View {
     let count: Int
     let title: String
 

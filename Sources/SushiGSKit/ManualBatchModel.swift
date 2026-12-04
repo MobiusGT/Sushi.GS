@@ -363,12 +363,13 @@ public struct ManualBatchColumns: Equatable, Hashable, Sendable {
 public enum FileBrowserItemKind: String, Codable, Hashable, Sendable {
     case media
     case subtitle
+    case attachment
     case folder
     case other
 
     /// True for file types that participate in type-locked multi-selection and drag-compatibility gating.
     public var isSelectableFileType: Bool {
-        self == .media || self == .subtitle
+        self == .media || self == .subtitle || self == .attachment
     }
 
     /// True when dragging items of this kind is valid for the given Manual Batch pairing column.
@@ -382,12 +383,35 @@ public enum FileBrowserItemKind: String, Codable, Hashable, Sendable {
             false
         }
     }
+
+    /// True when dragging items of this kind is valid for the given Manual Mux pairing column.
+    public func acceptsMuxColumn(_ column: ManualMuxColumnID) -> Bool {
+        switch (self, column) {
+        case (.media, .video):
+            true
+        case (.subtitle, .subtitle):
+            true
+        default:
+            false
+        }
+    }
+
+    /// True when dragging items of this kind targets the Batch Attachments drop zone.
+    public var acceptsAttachmentsDrop: Bool {
+        switch self {
+        case .attachment, .other, .folder:
+            true
+        case .media, .subtitle:
+            false
+        }
+    }
 }
 
 public enum FileBrowserFilter: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case all
     case video
     case subtitles
+    case attachments
 
     public var id: String { rawValue }
 
@@ -396,8 +420,12 @@ public enum FileBrowserFilter: String, Codable, CaseIterable, Hashable, Sendable
         case .all: "All"
         case .video: "Video"
         case .subtitles: "Subtitles"
+        case .attachments: "Attachments"
         }
     }
+
+    /// Filter subset used in Manual Batch (Sync) where font attachments are not applicable.
+    public static let syncFilters: [FileBrowserFilter] = [.all, .video, .subtitles]
 }
 
 public struct FileBrowserEntry: Identifiable, Hashable, Sendable {
@@ -407,6 +435,7 @@ public struct FileBrowserEntry: Identifiable, Hashable, Sendable {
     public var isDirectory: Bool
     public var isMedia: Bool
     public var isSubtitle: Bool
+    public var isAttachment: Bool
     public var kind: FileBrowserItemKind
     public var fileSizeBytes: Int64?
 
@@ -417,14 +446,18 @@ public struct FileBrowserEntry: Identifiable, Hashable, Sendable {
         let ext = url.pathExtension.lowercased()
         let media = !isDirectory && EpisodePairing.mediaExtensions.contains(ext)
         let sub = !isDirectory && EpisodePairing.subtitleExtensions.contains(ext)
+        let attach = !isDirectory && BatchAttachmentScanner.fontExtensions.contains(ext)
         self.isMedia = media
         self.isSubtitle = sub
+        self.isAttachment = attach
         if isDirectory {
             self.kind = .folder
         } else if media {
             self.kind = .media
         } else if sub {
             self.kind = .subtitle
+        } else if attach {
+            self.kind = .attachment
         } else {
             self.kind = .other
         }
@@ -436,6 +469,7 @@ public struct FileBrowserEntry: Identifiable, Hashable, Sendable {
         case .folder: "folder.fill"
         case .subtitle: "captions.bubble"
         case .media: "film"
+        case .attachment: "paperclip"
         case .other: "doc"
         }
     }
@@ -559,11 +593,15 @@ public struct FileBrowserSelectionState: Equatable, Hashable, Sendable {
                 resolvedKind = .media
             case .subtitles:
                 resolvedKind = .subtitle
+            case .attachments:
+                resolvedKind = .attachment
             case .all:
                 if visibleEntries.contains(where: { $0.kind == .media }) {
                     resolvedKind = .media
                 } else if visibleEntries.contains(where: { $0.kind == .subtitle }) {
                     resolvedKind = .subtitle
+                } else if visibleEntries.contains(where: { $0.kind == .attachment }) {
+                    resolvedKind = .attachment
                 } else {
                     resolvedKind = nil
                 }
@@ -601,6 +639,8 @@ public struct FileBrowserSelectionState: Equatable, Hashable, Sendable {
                     kind = .media
                 } else if ordered.allSatisfy({ $0.kind == .subtitle }) {
                     kind = .subtitle
+                } else if ordered.allSatisfy({ $0.kind == .attachment }) {
+                    kind = .attachment
                 } else {
                     kind = nil
                 }
@@ -717,6 +757,8 @@ public enum FileBrowserScanner {
                     guard entry.isMedia else { continue }
                 case .subtitles:
                     guard entry.isSubtitle else { continue }
+                case .attachments:
+                    guard entry.isAttachment else { continue }
                 }
             }
 

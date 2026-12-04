@@ -39,10 +39,10 @@
         "alternateName": "Gas Station Sushi",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "macOS 26+ (Apple Silicon arm64)",
-        "softwareVersion": "0.1.1",
-        "description": "Native Apple Silicon macOS SwiftUI GUI for Sushi subtitle retiming wrapping C1fer/sushi-batch and C1fer/sushi-next (sushi-sub-next). Performs audio-based ASS, SRT, and SSA subtitle synchronization for WEB-DL to Blu-ray (BD Remux) syncing with Single Episode, Auto Batch, Manual Batch, MKV muxing, and a zero-terminal in-app dependency manager.",
+        "softwareVersion": "0.2.0",
+        "description": "Native Apple Silicon macOS SwiftUI GUI for Sushi subtitle retiming and additive MKV batch muxing wrapping C1fer/sushi-batch and C1fer/sushi-next (sushi-sub-next). Performs audio-based ASS, SRT, and SSA subtitle synchronization for WEB-DL to Blu-ray (BD Remux) syncing with Single Episode, Auto Batch, Manual Batch, Auto Mux, Manual Mux, batch font attachments, and a zero-terminal in-app dependency manager.",
         "url": "https://mobiusgt.github.io/Sushi.GS/",
-        "downloadUrl": "https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.1.1",
+        "downloadUrl": "https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.2.0",
         "installUrl": "https://github.com/MobiusGT/Sushi.GS/releases",
         "codeRepository": "https://github.com/MobiusGT/Sushi.GS",
         "license": "https://opensource.org/licenses/MIT",
@@ -52,6 +52,8 @@
           "https://mobiusgt.github.io/Sushi.GS/screenshots/batch-intake.png",
           "https://mobiusgt.github.io/Sushi.GS/screenshots/batch-queue.png",
           "https://mobiusgt.github.io/Sushi.GS/screenshots/manual-batch.png",
+          "https://mobiusgt.github.io/Sushi.GS/screenshots/auto-mux.png",
+          "https://mobiusgt.github.io/Sushi.GS/screenshots/manual-mux.png",
           "https://mobiusgt.github.io/Sushi.GS/screenshots/dependencies.png"
         ],
         "offers": {
@@ -94,7 +96,7 @@
             "name": "Does Sushi.GS require Terminal commands or manual Homebrew/Python installation?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Download Sushi.GS-0.1.1-arm64.dmg, drag Sushi.GS.app to Applications, and click Install Required Dependencies inside the Dependencies view. Sushi.GS automatically provisions uv, Python 3.13, sushi-batch, sushi-sub-next, Apple Silicon ffmpeg/ffprobe, and optional mkvmerge and opusenc inside ~/Library/Application Support/Sushi.GS/."
+              "text": "No. Download Sushi.GS-0.2.0-arm64.dmg, drag Sushi.GS.app to Applications, and click Install Required Dependencies inside the Dependencies view. Sushi.GS automatically provisions uv, Python 3.13, sushi-batch, sushi-sub-next, Apple Silicon ffmpeg/ffprobe, and optional mkvmerge and opusenc inside ~/Library/Application Support/Sushi.GS/."
             }
           },
           {
@@ -412,7 +414,7 @@
     <div class="wrap">
       <img class="app-icon" src="assets/icon.png" width="112" height="112" alt="Sushi.GS Gas Station Sushi macOS app icon">
       <div class="badges">
-        <span class="pill accent">Version 0.1.1</span>
+        <span class="pill accent">Version 0.2.0</span>
         <span class="pill">macOS 26+ · Apple Silicon (arm64)</span>
         <span class="pill">MIT License · Free &amp; Open Source</span>
       </div>
@@ -427,7 +429,7 @@
         <strong>MKV muxing</strong>.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.1.1">Download v0.1.1 (.dmg)</a>
+        <a class="btn btn-primary" href="https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.2.0">Download v0.2.0 (.dmg)</a>
         <a class="btn btn-secondary" href="https://github.com/MobiusGT/Sushi.GS">View on GitHub</a>
         <a class="btn btn-secondary" href="https://github.com/MobiusGT/Sushi.GS/releases">All Releases</a>
       </div>
@@ -475,6 +477,14 @@
         <figure>
           <img src="screenshots/manual-batch.png" loading="lazy" alt="Sushi.GS Manual Batch inverted-L File Browser and synchronized pairing columns">
           <figcaption>Manual Batch (Inverted-L File Browser &amp; Columns)</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/auto-mux.png" loading="lazy" alt="Sushi.GS Auto Mux multi-track subtitle pairing queue and Batch Attachments">
+          <figcaption>Auto Mux &amp; Batch Attachments</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/manual-mux.png" loading="lazy" alt="Sushi.GS Manual Mux inverted-L File Browser and additive MKV muxing">
+          <figcaption>Manual Mux (Additive Multi-Track &amp; Fonts)</figcaption>
         </figure>
         <figure>
           <img src="screenshots/dependencies.png" loading="lazy" alt="Sushi.GS zero-terminal In-App Dependency Manager">
@@ -550,7 +560,7 @@
         </article>
         <article class="faq-item">
           <h3>Does Sushi.GS require Terminal commands or manual Homebrew/Python installation?</h3>
-          <p>No. Download <code>Sushi.GS-0.1.1-arm64.dmg</code>, drag <code>Sushi.GS.app</code> into Applications, and click <strong>Install Required Dependencies</strong> inside the <strong>Dependencies</strong> tab. Sushi.GS manages <code>uv</code>, Python 3.13, <code>sushi-batch</code> + <code>sushi-sub-next</code>, standalone Apple Silicon <code>ffmpeg</code>/<code>ffprobe</code>, and optional <code>mkvmerge</code> / <code>opusenc</code> inside <code>~/Library/Application Support/Sushi.GS/</code>.</p>
+          <p>No. Download <code>Sushi.GS-0.2.0-arm64.dmg</code>, drag <code>Sushi.GS.app</code> into Applications, and click <strong>Install Required Dependencies</strong> inside the <strong>Dependencies</strong> tab. Sushi.GS manages <code>uv</code>, Python 3.13, <code>sushi-batch</code> + <code>sushi-sub-next</code>, standalone Apple Silicon <code>ffmpeg</code>/<code>ffprobe</code>, and optional <code>mkvmerge</code> / <code>opusenc</code> inside <code>~/Library/Application Support/Sushi.GS/</code>.</p>
         </article>
         <article class="faq-item">
           <h3>How does Sushi dual-audio matching differ from <code>ffsubsync</code> or <code>alass</code>?</h3>
@@ -577,12 +587,12 @@
     <div class="wrap">
       <div class="footer-links">
         <a href="https://github.com/MobiusGT/Sushi.GS">GitHub Repository</a>
-        <a href="https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.1.1">v0.1.1 Release (.dmg)</a>
+        <a href="https://github.com/MobiusGT/Sushi.GS/releases/tag/v0.2.0">v0.2.0 Release (.dmg)</a>
         <a href="https://github.com/MobiusGT/Sushi.GS/blob/main/README.md">README</a>
         <a href="llms.txt">llms.txt</a>
         <a href="https://github.com/MobiusGT/Sushi.GS/blob/main/LICENSE">MIT License</a>
       </div>
-      <p style="margin: 0;">Sushi.GS ("Gas Station Sushi") &middot; Version 0.1.1 &middot; Frontend fully made by Gemini 4 Neon Extra High.</p>
+      <p style="margin: 0;">Sushi.GS ("Gas Station Sushi") &middot; Version 0.2.0 &middot; Frontend fully made by Gemini 4 Neon Extra High.</p>
     </div>
   </footer>
 </body>

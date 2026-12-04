@@ -79,6 +79,27 @@ struct SushiGSApp: App {
 
                 Divider()
 
+                Button("Add Mux Video Folder…") {
+                    model.pickAutoMuxVideoFolder(replaceExisting: !model.isAutoMuxInQueueStage)
+                }
+                .disabled(menuState.isRunning)
+
+                Button("Add Mux Subtitle Folder…") {
+                    model.pickAutoMuxSubtitleFolder(trackIndex: 0, replaceExisting: !model.isAutoMuxInQueueStage)
+                }
+                .disabled(menuState.isRunning)
+
+                Button("Add Batch Attachments…") {
+                    if model.sidebar == .manualMux {
+                        model.pickManualMuxAttachmentFiles()
+                    } else {
+                        model.pickAutoMuxAttachmentFiles()
+                    }
+                }
+                .disabled(menuState.isRunning)
+
+                Divider()
+
                 Button("Export Log…") {
                     model.exportCurrentLogs()
                 }
@@ -102,12 +123,16 @@ struct SushiGSApp: App {
                     .keyboardShortcut("2", modifiers: [.command])
                 Button("Manual Batch") { model.sidebar = .manualBatch }
                     .keyboardShortcut("3", modifiers: [.command])
-                Button("Dependencies") { model.sidebar = .dependencies }
+                Button("Auto Mux") { model.sidebar = .autoMux }
                     .keyboardShortcut("4", modifiers: [.command])
+                Button("Manual Mux") { model.sidebar = .manualMux }
+                    .keyboardShortcut("5", modifiers: [.command])
+                Button("Dependencies") { model.sidebar = .dependencies }
+                    .keyboardShortcut("6", modifiers: [.command])
             }
 
             CommandMenu("Queue") {
-                Button("Run Sync") {
+                Button(menuState.primaryRunTitle) {
                     model.runPrimaryAction()
                 }
                 .keyboardShortcut("r", modifiers: [.command])
@@ -127,10 +152,14 @@ struct SushiGSApp: App {
 
                 Divider()
 
-                Button(menuState.unverifiedBatchCount > 0 ? "Verify All Pairs (\(menuState.unverifiedBatchCount))" : "Verify All Pairs") {
-                    model.verifyAllBatchPairs()
+                Button(verifyMenuTitle) {
+                    if model.sidebar == .autoMux {
+                        model.verifyAllAutoMuxPairs()
+                    } else {
+                        model.verifyAllBatchPairs()
+                    }
                 }
-                .disabled(menuState.unverifiedBatchCount == 0)
+                .disabled(activeUnverifiedCount == 0)
 
                 Button("Retry Failed or Warned") {
                     model.retryFailedOrWarned()
@@ -162,6 +191,16 @@ struct SushiGSApp: App {
                 }
                 .disabled(!menuState.canClearManualBatch)
 
+                Button("Clear Auto Mux…") {
+                    model.requestClearAutoMuxQueue()
+                }
+                .disabled(!menuState.canClearAutoMux)
+
+                Button("Clear Manual Mux…") {
+                    model.requestClearManualMux()
+                }
+                .disabled(!menuState.canClearManualMux)
+
                 Divider()
 
                 Button("Refresh Dependencies") {
@@ -191,5 +230,13 @@ struct SushiGSApp: App {
                 .themed()
         }
         .windowResizability(.contentSize)
+    }
+
+    private var activeUnverifiedCount: Int {
+        model.sidebar == .autoMux ? menuState.unverifiedAutoMuxCount : menuState.unverifiedBatchCount
+    }
+
+    private var verifyMenuTitle: String {
+        activeUnverifiedCount > 0 ? "Verify All Pairs (\(activeUnverifiedCount))" : "Verify All Pairs"
     }
 }

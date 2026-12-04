@@ -46,19 +46,27 @@ struct DependenciesView: View {
 
     private var summaryHeader: some View {
         let deps = model.dependencies
+        let checkingStartup = !deps.hasCompletedInitialCheck || deps.isChecking
         return VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .top, spacing: Space.md) {
-                Image(systemName: deps.allRequiredReady ? "checkmark.seal.fill" : "shippingbox.fill")
+                Image(systemName: checkingStartup ? "shippingbox" : (deps.allRequiredReady ? "checkmark.seal.fill" : "shippingbox.fill"))
                     .font(.title2)
-                    .foregroundStyle(deps.allRequiredReady ? Surfaces.statusSuccess : Surfaces.statusWarning)
+                    .foregroundStyle(checkingStartup ? Surfaces.statusRunning : (deps.allRequiredReady ? Surfaces.statusSuccess : Surfaces.statusWarning))
 
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(deps.allRequiredReady ? "All Required Dependencies Ready" : "Setup Required")
+                    Text(checkingStartup ? "Checking Dependencies…" : (deps.allRequiredReady ? "All Required Dependencies Ready" : "Setup Required"))
                         .font(.headline)
                     if let active = deps.activeTaskDescription {
                         HStack(spacing: Space.sm) {
                             ProgressView().controlSize(.small)
                             Text(active)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if checkingStartup {
+                        HStack(spacing: Space.sm) {
+                            ProgressView().controlSize(.small)
+                            Text("Verifying installed tools in the background…")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -77,7 +85,7 @@ struct DependenciesView: View {
             }
 
             HStack(spacing: Space.sm) {
-                if !deps.allRequiredReady {
+                if deps.shouldShowMissingRequiredWarning {
                     Button("Install Required Dependencies") {
                         Task { await deps.installAllRequired(config: model.config) }
                     }
@@ -91,7 +99,7 @@ struct DependenciesView: View {
                     Task { await deps.refreshAll(config: model.config, checkRemoteUpdates: true) }
                 }
                 .fixedSize()
-                .disabled(deps.isBusy)
+                .disabled(deps.isBusy || deps.isChecking)
                 .help("Re-check all installed tools and query PyPI for sushi-batch updates (Option-Command-R)")
 
                 Spacer()
@@ -279,7 +287,7 @@ private struct DependencyRowView: View {
     @ViewBuilder
     private func primaryActionButton(deps: DependencyManager) -> some View {
         switch record.state {
-        case .installing:
+        case .installing, .unchecked, .checking:
             ProgressView().controlSize(.small)
         case .updateAvailable:
             Button("Update") {
@@ -305,7 +313,7 @@ private struct DependencyRowView: View {
                 .disabled(deps.isBusy)
                 .hoverDescription("Reinstall \(record.id.displayName)")
             }
-        case .missing, .failed, .checking:
+        case .missing, .failed:
             if record.id == .aegisubCLI {
                 Button("Setup Guide…") {
                     deps.showAegisubGuide = true
@@ -334,7 +342,7 @@ private struct DependencyRowView: View {
         case .updateAvailable:
             color = Surfaces.statusRunning
             symbol = "arrow.down.circle.fill"
-        case .installing, .checking:
+        case .installing, .unchecked, .checking:
             color = Surfaces.statusRunning
             symbol = "arrow.trianglehead.2.clockwise"
         case .missing:

@@ -26,8 +26,8 @@ enum SelfTest {
         check("bundle CFBundleName == Sushi.GS", bundleName == "Sushi.GS", detail: "got \(bundleName ?? "nil")")
         check("bundle CFBundleDisplayName == Sushi.GS", displayName == "Sushi.GS", detail: "got \(displayName ?? "nil")")
         check("bundle identifier == io.github.mobiusgt.sushigs", bundleID == "io.github.mobiusgt.sushigs", detail: "got \(bundleID ?? "nil")")
-        check("bundle version == 0.1.1", shortVersion == "0.1.1", detail: "got \(shortVersion ?? "nil")")
-        check("bundle build == 2", buildNumber == "2", detail: "got \(buildNumber ?? "nil")")
+        check("bundle version == 0.2.0", shortVersion == "0.2.0", detail: "got \(shortVersion ?? "nil")")
+        check("bundle build == 3", buildNumber == "3", detail: "got \(buildNumber ?? "nil")")
 
         // 2. Bundled Resources verification
         let workerURL = WorkerClient.bundledWorkerURL()
@@ -37,11 +37,11 @@ enum SelfTest {
         let carURL = Bundle.main.url(forResource: "Assets", withExtension: "car")
         check("bundled Assets.car present", carURL != nil)
 
-        // 3. Sidebar structure check
+        // 3. Sidebar structure check (6 sections)
         let sidebarTitles = SidebarDestination.allCases.map(\.title)
         check(
-            "sidebar has 4 expected sections",
-            sidebarTitles == ["Single Episode", "Auto Batch", "Manual Batch", "Dependencies"],
+            "sidebar has 6 expected sections",
+            sidebarTitles == ["Single Episode", "Auto Batch", "Manual Batch", "Auto Mux", "Manual Mux", "Dependencies"],
             detail: sidebarTitles.joined(separator: ", ")
         )
 
@@ -54,20 +54,35 @@ enum SelfTest {
                 "exclamationmark.triangle.fill", "doc.badge.plus", "folder.badge.plus",
                 "play.fill", "pause.fill", "stop.fill", "arrow.counterclockwise",
                 "checkmark.circle", "checkmark.circle.fill", "exclamationmark.circle",
-                "plus", "clock", "ellipsis.circle", "slider.horizontal.3",
+                "plus", "plus.circle", "minus.circle", "clock", "ellipsis.circle", "slider.horizontal.3",
                 "questionmark.circle", "xmark", "arrow.right.circle", "folder", "folder.fill",
                 "chevron.left", "chevron.right", "chevron.down", "arrow.up", "arrow.up.arrow.down",
                 "arrow.uturn.down", "trash", "line.3.horizontal", "rectangle.dashed",
                 "doc", "doc.on.doc", "doc.text.magnifyingglass", "arrow.clockwise",
+                "paperclip", "textformat", "tag", "info.circle",
             ]
         let missingSymbols = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
         check("all SF Symbols valid", missingSymbols.isEmpty, detail: missingSymbols.joined(separator: ", "))
 
-        // 5. Isolated store persistence & presets check
+        // 5. Isolated store persistence, silent startup dependency state & presets check
         let paths = AppPaths.current()
         check("isolated APP_STORE active", paths.isOverridden, detail: paths.rootDir.path)
         let model = AppModel(paths: paths)
         check("Log Inspector defaults to collapsed", model.showInspector == false)
+        check(
+            "silent startup dependency state shows zero warnings before check completes",
+            !model.dependencies.hasCompletedInitialCheck
+                && !model.dependencies.shouldShowMissingRequiredWarning
+                && !model.dependencies.shouldShowMissingMKVMergeWarning
+                && model.dependencies.confirmedMissingRequiredDependencies.isEmpty
+        )
+        model.dependencies.applySilentStartupCheckState()
+        check(
+            "in-flight silent startup check stays quiet outside Dependencies tab",
+            model.dependencies.isChecking
+                && !model.dependencies.shouldShowMissingRequiredWarning
+                && !model.dependencies.shouldShowMissingMKVMergeWarning
+        )
         model.saveCurrentAsPreset(named: "SelfTest Preset")
         check("preset saved", model.presets.contains { $0.name == "SelfTest Preset" })
 
@@ -313,6 +328,51 @@ enum SelfTest {
             "Total average shift: 1.250s",
         ])
         check("warning parser flags max-window fallback", analysis.hasWarnings && analysis.metrics.maxWindowHits == 1)
+
+        // 9. Auto Mux 1-layer-deep attachment folder scan & Manual Mux state verification
+        let muxAttachRoot = fm.temporaryDirectory.appendingPathComponent("sushigs-selftest-mux-\(UUID().uuidString)")
+        let muxNestedDir = muxAttachRoot.appendingPathComponent("Subfolder")
+        defer { try? fm.removeItem(at: muxAttachRoot) }
+        do {
+            try fm.createDirectory(at: muxNestedDir, withIntermediateDirectories: true)
+            fm.createFile(atPath: muxAttachRoot.appendingPathComponent("TopFontA.ttf").path, contents: Data("a".utf8))
+            fm.createFile(atPath: muxAttachRoot.appendingPathComponent("TopFontB.otf").path, contents: Data("b".utf8))
+            fm.createFile(atPath: muxAttachRoot.appendingPathComponent(".DS_Store").path, contents: Data())
+            fm.createFile(atPath: muxNestedDir.appendingPathComponent("DeepIgnored.ttf").path, contents: Data("c".utf8))
+
+            model.clearAutoMuxQueue()
+            model.addAutoMuxAttachments([muxAttachRoot])
+            let attachedNames = model.autoMuxAttachments.map(\.lastPathComponent)
+            check(
+                "Auto Mux 1-layer-deep attachment scan collects top-level fonts and skips nested/dotfiles",
+                attachedNames == ["TopFontA.ttf", "TopFontB.otf"],
+                detail: attachedNames.joined(separator: ", ")
+            )
+
+            // Video + Attachments-only mode in Auto Mux
+            model.stageAutoMuxVideos([URL(fileURLWithPath: "/vid/Show - 01.mkv")], replaceExisting: true)
+            model.continueToAutoMuxQueue()
+            check(
+                "Auto Mux supports Video + Attachments-only queue handoff",
+                model.isAutoMuxInQueueStage
+                    && model.autoMuxJobs.count == 1
+                    && model.autoMuxJobs[0].isRunnable(hasBatchAttachments: !model.autoMuxAttachments.isEmpty)
+            )
+        } catch {
+            check("Auto Mux 1-layer-deep integration setup", false, detail: error.localizedDescription)
+        }
+
+        // Manual Mux dynamic subtitle columns & metadata state
+        model.clearManualMux()
+        let extraSubID = model.manualMuxAddSubtitleColumn()
+        model.manualMuxInsert(urls: [URL(fileURLWithPath: "/vid/Ep01.mkv")], into: .video, expandDirectories: false)
+        model.manualMuxInsert(urls: [URL(fileURLWithPath: "/sub/Ep01_Signs.ass")], into: .subtitle(extraSubID), expandDirectories: false)
+        check(
+            "Manual Mux manages optional extra subtitle columns and row readiness",
+            model.manualMuxColumns.subtitleColumns.count == 2
+                && model.manualMuxJobs.count == 1
+                && model.manualMuxJobs[0].isRunnable(hasBatchAttachments: false)
+        )
 
         return failures == 0 ? 0 : 1
     }

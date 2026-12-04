@@ -8,8 +8,13 @@ One consistent term per concept across UI labels, menus, tooltips, logs, and err
 | Target | Destination media file whose audio timing the subtitles will match | Dst, destination clip, output video |
 | Subtitle | Embedded subtitle track from Source or external `.ass`/`.srt`/`.ssa` file | Script, subs file, captions |
 | Sync | Run Sushi audio-pattern matching to generate a retimed subtitle file | Shift, align, process |
-| Merge | Mux the synced subtitle (and optional encoded audio / resampled sub) into a new MKV via MKVMerge | Mux, remux, combine |
-| Job | One paired Source → Target episode work unit in Auto Batch or Manual Batch | Task, item, entry |
+| Merge | Mux the synced subtitle (and optional encoded audio / resampled sub) into a new MKV via MKVMerge after a sync | Combine, splice |
+| Mux | Add external subtitle track(s) and/or batch font attachments into a new MKV via MKVMerge without running Sushi retiming | Remux, re-encode, burn-in |
+| Auto Mux | Automated multi-tier episode pairing workspace for additive MKV muxing of videos, subtitle tracks, and shared Batch Attachments | Mux queue, auto merger |
+| Manual Mux | Column-based manual row-by-row pairing workspace with a built-in File Browser for additive MKV muxing | Manual merger, mux launcher |
+| Batch Attachments | Shared fonts (`.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2`) or auxiliary files attached to every muxed MKV in a queue (folders scanned 1 layer deep) | Font pack, resources, assets |
+| Track Metadata | Per-subtitle-track Language (ISO 639-2 / BCP-47), Default flag, Forced flag, and optional Track Name passed to MKVMerge | Track tags, sub flags |
+| Job | One paired episode work unit in Auto Batch, Manual Batch, Auto Mux, or Manual Mux | Task, item, entry |
 | Auto Batch | Automated multi-tier episode pairing workspace for Embedded or External subtitles | Batch Queue, auto queue |
 | Manual Batch | Column-based manual row-by-row pairing workspace with a built-in File Browser | Manual queue, launcher |
 | Warning | Automated detection of a likely audio-matching or pipeline issue requiring review | Alert, caution, soft fail |

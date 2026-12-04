@@ -1436,6 +1436,233 @@ def cmd_run_job(payload: dict[str, Any]) -> int:
         _cleanup_shims()
 
 
+def _inspect_existing_attachment_names(mkvmerge_bin: str, video_path: Path) -> set[str]:
+    """Inspect existing MKV attachment filenames via `mkvmerge -J` (lowercase set) for duplicate protection."""
+    try:
+        proc = subprocess.run(
+            [mkvmerge_bin, "-J", str(video_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return set()
+        data = json.loads(proc.stdout)
+        names: set[str] = set()
+        for att in data.get("attachments", []):
+            fname = att.get("file_name")
+            if isinstance(fname, str) and fname.strip():
+                names.add(fname.strip().lower())
+        return names
+    except Exception:
+        return set()
+
+
+def cmd_mux(payload: dict[str, Any]) -> int:
+    """
+    Strictly additive direct MKV muxing via `mkvmerge` (no Sushi, no audio extraction/retiming).
+    Preserves all existing video, audio, subtitle, chapter, tag, and attachment streams.
+    """
+    bin_dirs = payload.get("binDirs", [])
+    tool_overrides = payload.get("toolOverrides", {})
+    logs_dir = payload.get("logsDir") or str(
+        Path.home() / "Library" / "Application Support" / "Sushi.GS" / "logs"
+    )
+    save_merge_logs = bool(payload.get("saveMergeLogs", True))
+
+    video_filepath = payload.get("videoFilepath") or ""
+    subtitles: list[dict[str, Any]] = payload.get("subtitles", []) or []
+    attachments: list[str] = payload.get("attachments", []) or []
+
+    # Protect every user input file so cancellation cleanup can NEVER remove originals.
+    _register_protected_input(video_filepath)
+    for sub in subtitles:
+        _register_protected_input(sub.get("filepath"))
+    for att in attachments:
+        _register_protected_input(att)
+
+    configure_binary_path(bin_dirs, tool_overrides)
+
+    try:
+        mkvmerge_bin = shutil.which("mkvmerge")
+        if not mkvmerge_bin:
+            emit(
+                "error",
+                code="mkvmerge_missing",
+                message="MKVMerge is not installed. Install MKVMerge in Dependencies to run Auto Mux or Manual Mux.",
+            )
+            return 1
+
+        video_path = Path(video_filepath)
+        if not video_filepath or not video_path.is_file():
+            emit("error", code="video_not_found", message=f"Video file not found: {video_filepath}")
+            return 1
+
+        if not subtitles and not attachments:
+            emit(
+                "error",
+                code="nothing_to_mux",
+                message="Add at least one subtitle track or batch attachment before muxing.",
+            )
+            return 1
+
+        for sub in subtitles:
+            sp = sub.get("filepath") or ""
+            if not sp or not Path(sp).is_file():
+                emit("error", code="subtitle_not_found", message=f"Subtitle file not found: {sp}")
+                return 1
+
+        for att in attachments:
+            if not att or not Path(att).is_file():
+                emit("error", code="attachment_not_found", message=f"Attachment file not found: {att}")
+                return 1
+
+        emit("stage", stage="inspecting_attachments", detail=f"Inspecting {video_path.name}")
+        emit("progress", fraction=0.08, stage="inspecting_attachments")
+
+        existing_att_names: set[str] = set()
+        if attachments:
+            existing_att_names = _inspect_existing_attachment_names(mkvmerge_bin, video_path)
+            if existing_att_names:
+                emit_log(
+                    "mkvmerge",
+                    f"Detected {len(existing_att_names)} existing embedded attachment(s) in {video_path.name}.",
+                    level="info",
+                )
+
+        if _CANCELLED:
+            return 130
+
+        output_dir_override = payload.get("outputDir") or None
+        out_dir = (Path(output_dir_override) if output_dir_override else video_path.parent) / "Merged Files"
+        _ensure_dir_tracked(out_dir)
+
+        candidate = out_dir / f"{video_path.stem}.mkv"
+        counter = 1
+        while candidate.exists():
+            candidate = out_dir / f"{video_path.stem} ({counter}).mkv"
+            counter += 1
+        output_file = str(candidate)
+        _register_output_for_cancel_cleanup(output_file)
+
+        # Build strictly additive mkvmerge arguments: preserve all existing tracks, chapters, tags, and attachments.
+        args: list[str] = [mkvmerge_bin, "-o", output_file, str(video_path)]
+
+        for sub in subtitles:
+            lang = str(sub.get("language") or "und").strip().lower() or "und"
+            track_name = str(sub.get("trackName") or "").strip()
+            is_default = bool(sub.get("isDefault", False))
+            is_forced = bool(sub.get("isForced", False))
+
+            args.extend(["--language", f"0:{lang}"])
+            if track_name:
+                args.extend(["--track-name", f"0:{track_name}"])
+            args.extend(["--default-track-flag", "0:1" if is_default else "0:0"])
+            args.extend(["--forced-display-flag", "0:1" if is_forced else "0:0"])
+            args.append(str(sub["filepath"]))
+
+        seen_att_names: set[str] = set(existing_att_names)
+        skipped_attachments: list[str] = []
+        attached_count = 0
+
+        for att_path in attachments:
+            fname = Path(att_path).name
+            lower_name = fname.lower()
+            if lower_name in seen_att_names:
+                skipped_attachments.append(fname)
+                emit_log(
+                    "mkvmerge",
+                    f"Skipped duplicate attachment '{fname}' (already present in {video_path.name}).",
+                    level="info",
+                )
+                continue
+            seen_att_names.add(lower_name)
+            args.extend(["--attach-file", att_path])
+            attached_count += 1
+
+        emit("stage", stage="muxing", detail=f"Muxing into {Path(output_file).name}")
+        emit("progress", fraction=0.15, stage="muxing")
+        emit_log("mkvmerge", f"Running: {' '.join(args)}", level="info")
+
+        merge_log_lines: list[str] = []
+        warnings: list[dict[str, Any]] = []
+
+        def _on_mkv_line(line: str) -> None:
+            merge_log_lines.append(line)
+            m_prog = _RE_MKV_PROGRESS.search(line)
+            if m_prog:
+                pct = int(m_prog.group(1))
+                emit("progress", fraction=0.15 + (pct / 100.0) * 0.83, stage="muxing")
+                return
+            lvl = "info"
+            if line.startswith("Warning:"):
+                lvl = "warning"
+            elif line.startswith("Error:"):
+                lvl = "error"
+            idx = emit_log("mkvmerge", line, level=lvl)
+            if lvl == "warning":
+                item = {
+                    "code": "mkvmerge_warning",
+                    "summary": line.replace("Warning:", "").strip(),
+                    "lineIndex": idx,
+                }
+                warnings.append(item)
+                emit("warning", **item)
+
+        rc, mkv_lines = _stream_subprocess(args, "mkvmerge", on_line=_on_mkv_line)
+        if _CANCELLED:
+            return 130
+
+        merge_log_path: str | None = None
+        if save_merge_logs and merge_log_lines:
+            merge_log_path = _save_text_log(logs_dir, "Merge Logs", video_filepath, merge_log_lines)
+
+        if rc == 1:
+            idx = emit_log("mkvmerge", "MKVMerge completed with warnings (exit code 1).", level="warning")
+            if not warnings:
+                item = {
+                    "code": "mkvmerge_warning",
+                    "summary": "MKVMerge completed with warnings.",
+                    "lineIndex": idx,
+                }
+                warnings.append(item)
+                emit("warning", **item)
+        elif rc != 0:
+            err_lines = [l for l in mkv_lines if l.startswith("Error:")]
+            err_msg = err_lines[0] if err_lines else f"MKVMerge failed with exit code {rc}."
+            emit_log("mkvmerge", err_msg, level="error")
+            if os.path.isfile(output_file) and _norm_path(output_file) not in _PROTECTED_USER_PATHS:
+                try:
+                    os.unlink(output_file)
+                except OSError:
+                    pass
+            emit("error", code="mkvmerge_failed", message=err_msg)
+            return rc
+
+        emit("progress", fraction=1.0, stage="completed")
+        emit("stage", stage="completed", detail="Muxed")
+        emit(
+            "result",
+            ok=True,
+            syncedFiles=[],
+            mergedFilepath=output_file,
+            mergeSucceeded=True,
+            hasWarnings=len(warnings) > 0,
+            warnings=warnings,
+            skippedAttachments=skipped_attachments,
+            attachedCount=attached_count,
+            mergeLogPath=merge_log_path,
+        )
+        return 0
+    except Exception as exc:
+        emit("error", code="mux_exception", message=f"{type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        _cleanup_shims()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sushi.GS Python Worker Bridge")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1450,6 +1677,7 @@ def main() -> int:
     p_probe.add_argument("--tool", action="append", default=[])
 
     sub.add_parser("run-job")
+    sub.add_parser("mux")
 
     args = parser.parse_args()
 
@@ -1473,6 +1701,13 @@ def main() -> int:
             return 1
         payload = json.loads(raw)
         return cmd_run_job(payload)
+    if args.command == "mux":
+        raw = sys.stdin.read()
+        if not raw.strip():
+            emit("error", code="empty_stdin", message="Expected JSON mux payload on stdin.")
+            return 1
+        payload = json.loads(raw)
+        return cmd_mux(payload)
     return 1
 
 

@@ -155,6 +155,34 @@ public struct WorkerJobResult: Codable, Hashable, Sendable {
     public var metrics: SyncMetrics?
     public var sushiLogPath: String?
     public var mergeLogPath: String?
+    public var skippedAttachments: [String]
+    public var attachedCount: Int
+
+    public init(
+        ok: Bool,
+        syncedFiles: [String] = [],
+        mergedFilepath: String? = nil,
+        mergeSucceeded: Bool = false,
+        hasWarnings: Bool = false,
+        warnings: [WorkerWarningDTO] = [],
+        metrics: SyncMetrics? = nil,
+        sushiLogPath: String? = nil,
+        mergeLogPath: String? = nil,
+        skippedAttachments: [String] = [],
+        attachedCount: Int = 0
+    ) {
+        self.ok = ok
+        self.syncedFiles = syncedFiles
+        self.mergedFilepath = mergedFilepath
+        self.mergeSucceeded = mergeSucceeded
+        self.hasWarnings = hasWarnings
+        self.warnings = warnings
+        self.metrics = metrics
+        self.sushiLogPath = sushiLogPath
+        self.mergeLogPath = mergeLogPath
+        self.skippedAttachments = skippedAttachments
+        self.attachedCount = attachedCount
+    }
 }
 
 public struct WorkerWarningDTO: Codable, Hashable, Sendable {
@@ -209,6 +237,8 @@ public enum WorkerEventParser {
         var warnings: [WorkerWarningDTO]?
         var sushiLogPath: String?
         var mergeLogPath: String?
+        var skippedAttachments: [String]?
+        var attachedCount: Int?
     }
 
     public static func parse(line: String) -> WorkerEvent? {
@@ -248,18 +278,20 @@ public enum WorkerEventParser {
                     )
                 )
             }
-            if let syncedFiles = env.syncedFiles {
+            if env.syncedFiles != nil || env.mergedFilepath != nil || env.mergeSucceeded != nil {
                 return .jobResult(
                     WorkerJobResult(
                         ok: env.ok ?? true,
-                        syncedFiles: syncedFiles,
+                        syncedFiles: env.syncedFiles ?? [],
                         mergedFilepath: env.mergedFilepath,
                         mergeSucceeded: env.mergeSucceeded ?? false,
                         hasWarnings: env.hasWarnings ?? false,
                         warnings: env.warnings ?? [],
                         metrics: env.metrics,
                         sushiLogPath: env.sushiLogPath,
-                        mergeLogPath: env.mergeLogPath
+                        mergeLogPath: env.mergeLogPath,
+                        skippedAttachments: env.skippedAttachments ?? [],
+                        attachedCount: env.attachedCount ?? 0
                     )
                 )
             }

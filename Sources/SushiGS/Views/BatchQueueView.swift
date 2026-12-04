@@ -17,9 +17,9 @@ struct BatchQueueView: View {
         @Bindable var model = model
 
         VStack(alignment: .leading, spacing: Space.md) {
-            if !model.dependencies.allRequiredReady {
+            if model.dependencies.shouldShowMissingRequiredWarning {
                 MissingDependenciesBanner(
-                    missingCount: model.dependencies.missingRequiredDependencies.count,
+                    missingCount: model.dependencies.confirmedMissingRequiredDependencies.count,
                     isInstalling: model.dependencies.isBusy,
                     onInstall: { Task { await model.dependencies.installAllRequired(config: model.config) } },
                     onOpenDependencies: { model.sidebar = .dependencies }
@@ -44,7 +44,7 @@ struct BatchQueueView: View {
                             .gridProbe("batchSyncOptions", area: "batch")
                     }
                     .padding(.horizontal, Space.margin)
-                    .padding(.top, model.dependencies.allRequiredReady ? Space.md : 0)
+                    .padding(.top, model.dependencies.shouldShowMissingRequiredWarning ? 0 : Space.md)
 
                     VStack(spacing: 0) {
                         queueListSection

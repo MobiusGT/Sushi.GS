@@ -67,6 +67,31 @@ enum Snapshot {
                     capture(to: "\(dir)/manualBatchEmbedded-\(mode).png")
                     SeedData.populate(model: model)
                 }
+
+                if only == nil || only?.contains("autoMuxIntake") == true {
+                    SeedData.configureAutoMuxIntake(model: model)
+                    model.sidebar = .autoMux
+                    try? await Task.sleep(for: .seconds(0.8))
+                    capture(to: "\(dir)/autoMuxIntake-\(mode).png")
+                    SeedData.populate(model: model)
+                }
+
+                if only == nil || only?.contains("manualMuxMultiSub") == true {
+                    SeedData.populateManualMux(model: model, includeExtraSubtitleTrack: true)
+                    model.sidebar = .manualMux
+                    try? await Task.sleep(for: .seconds(0.8))
+                    capture(to: "\(dir)/manualMuxMultiSub-\(mode).png")
+                    SeedData.populate(model: model)
+                }
+
+                if only == nil || only?.contains("startupSilentCheck") == true {
+                    model.clearSingleEpisode()
+                    model.dependencies.applySilentStartupCheckState()
+                    model.sidebar = .singleEpisode
+                    try? await Task.sleep(for: .seconds(0.8))
+                    capture(to: "\(dir)/startupSilentCheck-\(mode).png")
+                    SeedData.populate(model: model)
+                }
             }
 
             if only == nil || only?.contains("settings") == true {

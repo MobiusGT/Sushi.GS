@@ -221,6 +221,58 @@ final class WorkerClient {
         )
     }
 
+    /// Resolves Python for stdlib-only commands like `worker.py mux`: prefers the managed Python 3.13
+    /// venv when installed, and falls back to system `python3` so Auto Mux / Manual Mux only require `mkvmerge`.
+    private func resolvePythonForMux() -> URL? {
+        let fm = FileManager.default
+        if fm.isExecutableFile(atPath: paths.venvPython.path) {
+            return paths.venvPython
+        }
+        let resolver = BinaryResolver(paths: paths)
+        if let found = resolver.resolveExecutable(named: "python3") {
+            return found
+        }
+        let systemPy = URL(fileURLWithPath: "/usr/bin/python3")
+        return fm.isExecutableFile(atPath: systemPy.path) ? systemPy : nil
+    }
+
+    func runMux(
+        payload: WorkerMuxPayload,
+        onEvent: @escaping @MainActor (WorkerEvent) -> Void
+    ) async throws -> Int32 {
+        guard let workerURL = Self.bundledWorkerURL() else {
+            throw WorkerClientError.workerScriptMissing
+        }
+        guard let python = resolvePythonForMux() else {
+            throw WorkerClientError.pythonRuntimeMissing
+        }
+
+        let stdinData = try JSONEncoder().encode(payload)
+        return try await ProcessRunner.runStreaming(
+            executable: python,
+            arguments: ["-u", workerURL.path, "mux"],
+            environment: workerEnvironment(),
+            stdinData: stdinData,
+            handle: activeHandle,
+            mergeStderrIntoStdout: false,
+            onLine: { @Sendable line in
+                if let event = WorkerEventParser.parse(line: line) {
+                    Task { @MainActor in onEvent(event) }
+                } else if !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Task { @MainActor in
+                        onEvent(.log(source: "mkvmerge", severity: .info, line: line, lineIndex: 0, timestamp: ""))
+                    }
+                }
+            },
+            onStderrLine: { @Sendable line in
+                guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                Task { @MainActor in
+                    onEvent(.log(source: "worker-stderr", severity: .warning, line: line, lineIndex: 0, timestamp: ""))
+                }
+            }
+        )
+    }
+
     func runJob(
         payload: WorkerJobPayload,
         onEvent: @escaping @MainActor (WorkerEvent) -> Void

@@ -10,9 +10,9 @@ struct SingleEpisodeView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: Space.xl) {
-                if !model.dependencies.allRequiredReady {
+                if model.dependencies.shouldShowMissingRequiredWarning {
                     MissingDependenciesBanner(
-                        missingCount: model.dependencies.missingRequiredDependencies.count,
+                        missingCount: model.dependencies.confirmedMissingRequiredDependencies.count,
                         isInstalling: model.dependencies.isBusy,
                         onInstall: { Task { await model.dependencies.installAllRequired(config: model.config) } },
                         onOpenDependencies: { model.sidebar = .dependencies }

@@ -173,6 +173,225 @@ enum SeedData {
 
         // Seed Manual Batch workspace (File Browser + External 4-column populated state)
         populateManualBatch(model: model, subtitleMode: .external, srcProbe: srcProbe, dstProbe: dstProbe, sampleLogs: single.logs, sampleWarnings: single.warnings)
+
+        // Seed Auto Mux Stage 2 queue & Manual Mux workspaces
+        populateAutoMuxQueue(model: model)
+        populateManualMux(model: model, includeExtraSubtitleTrack: false)
+    }
+
+    static func configureAutoMuxIntake(model: AppModel) {
+        model.autoMuxJobs = []
+        model.selectedAutoMuxJobIDs = []
+        model.isAutoMuxInQueueStage = false
+        model.autoMuxVideoFolder = URL(fileURLWithPath: "/Media/BluRay_Videos")
+        model.autoMuxStagedVideos = (1...12).map {
+            URL(fileURLWithPath: String(format: "/Media/BluRay_Videos/Sample_Series_%02d_1080p.mkv", $0))
+        }
+        model.autoMuxSubtitleSlots = [
+            AutoMuxSubtitleSlot(
+                config: MuxSubtitleTrackConfig(language: "eng", isDefault: true, isForced: false, trackName: "English Dialogue"),
+                folderURL: nil,
+                stagedFiles: []
+            )
+        ]
+        model.autoMuxAttachments = [
+            URL(fileURLWithPath: "/Media/Fonts/ClearSans-Regular.ttf"),
+            URL(fileURLWithPath: "/Media/Fonts/ClearSans-Bold.ttf"),
+            URL(fileURLWithPath: "/Media/Fonts/TitleSigns-Heavy.otf"),
+        ]
+        model.syncMenuState()
+    }
+
+    static func populateAutoMuxQueue(model: AppModel) {
+        let track1Config = MuxSubtitleTrackConfig(language: "eng", isDefault: true, isForced: false, trackName: "English (Full)")
+        let track2Config = MuxSubtitleTrackConfig(language: "eng", isDefault: false, isForced: true, trackName: "Signs & Songs")
+
+        let muxLogs: [LogEntry] = [
+            LogEntry(lineIndex: 0, timestamp: "12:14:01", source: "mkvmerge", severity: .info, line: "Detected 1 existing embedded attachment(s) in Sample_Series_01_1080p.mkv."),
+            LogEntry(lineIndex: 1, timestamp: "12:14:01", source: "mkvmerge", severity: .info, line: "Skipped duplicate attachment 'ClearSans-Regular.ttf' (already present in Sample_Series_01_1080p.mkv)."),
+            LogEntry(lineIndex: 2, timestamp: "12:14:02", source: "mkvmerge", severity: .info, line: "mkvmerge v91.0 — Multiplexing took 1 second."),
+        ]
+
+        let ep1 = MuxJob(
+            episodeBadge: "S01E01",
+            matchKind: .exactFilename,
+            isVerified: true,
+            videoURL: URL(fileURLWithPath: "/Media/BluRay_Videos/Sample Series - 01.mkv"),
+            subtitleURLs: [
+                URL(fileURLWithPath: "/Media/Subs_Dialogue/Sample Series - 01.ass"),
+                URL(fileURLWithPath: "/Media/Subs_Signs/Sample Series - 01.ass"),
+            ]
+        )
+        ep1.status = .succeeded
+        ep1.progress = 1.0
+        ep1.mergedFilepath = "/Media/BluRay_Videos/Merged Files/Sample Series - 01.mkv"
+        ep1.skippedAttachments = ["ClearSans-Regular.ttf"]
+        ep1.attachedCount = 2
+        ep1.logs = muxLogs
+
+        let ep2 = MuxJob(
+            episodeBadge: "S01E02",
+            matchKind: .episodeRegex,
+            isVerified: false,
+            videoURL: URL(fileURLWithPath: "/Media/BluRay_Videos/Sample.Series.S01E02.1080p.BluRay.mkv"),
+            subtitleURLs: [
+                URL(fileURLWithPath: "/Media/Subs_Dialogue/Sample_Series_02_EN.ass"),
+                URL(fileURLWithPath: "/Media/Subs_Signs/Sample_Series_02_Signs.ass"),
+            ]
+        )
+        ep2.status = .pending
+        ep2.logs = muxLogs
+
+        let ep3 = MuxJob(
+            episodeBadge: "S01E03",
+            matchKind: .episodeRegex,
+            isVerified: true,
+            videoURL: URL(fileURLWithPath: "/Media/BluRay_Videos/Sample.Series.S01E03.1080p.BluRay.mkv"),
+            subtitleURLs: [
+                URL(fileURLWithPath: "/Media/Subs_Dialogue/Sample_Series_03_EN.ass"),
+                nil,
+            ]
+        )
+        ep3.status = .pending
+        ep3.logs = muxLogs
+
+        let ep4Unmatched = MuxJob(
+            episodeBadge: "S02E01",
+            matchKind: .unmatched,
+            isVerified: false,
+            videoURL: nil,
+            subtitleURLs: [
+                URL(fileURLWithPath: "/Media/Subs_Dialogue/Sample_Series_S02E01_EN.ass"),
+                nil,
+            ]
+        )
+        ep4Unmatched.status = .pending
+
+        let jobs = [ep1, ep2, ep3, ep4Unmatched]
+        model.autoMuxVideoFolder = URL(fileURLWithPath: "/Media/BluRay_Videos")
+        model.autoMuxStagedVideos = jobs.compactMap(\.videoURL)
+        model.autoMuxSubtitleSlots = [
+            AutoMuxSubtitleSlot(
+                config: track1Config,
+                folderURL: URL(fileURLWithPath: "/Media/Subs_Dialogue"),
+                stagedFiles: jobs.compactMap { $0.subtitleURL(at: 0) }
+            ),
+            AutoMuxSubtitleSlot(
+                config: track2Config,
+                folderURL: URL(fileURLWithPath: "/Media/Subs_Signs"),
+                stagedFiles: jobs.compactMap { $0.subtitleURL(at: 1) }
+            ),
+        ]
+        model.autoMuxAttachments = [
+            URL(fileURLWithPath: "/Media/Fonts/ClearSans-Regular.ttf"),
+            URL(fileURLWithPath: "/Media/Fonts/ClearSans-Bold.ttf"),
+            URL(fileURLWithPath: "/Media/Fonts/TitleSigns-Heavy.otf"),
+        ]
+        model.autoMuxJobs = jobs
+        model.isAutoMuxInQueueStage = true
+        model.selectedAutoMuxJobIDs = [ep1.id]
+        model.syncMenuState()
+    }
+
+    static func populateManualMux(model: AppModel, includeExtraSubtitleTrack: Bool) {
+        let mediaParent = URL(fileURLWithPath: "/Media")
+        let root = URL(fileURLWithPath: "/Media/Mux_Project")
+        let vidDir = URL(fileURLWithPath: "/Media/Mux_Project/Videos_BD")
+        let subDir = URL(fileURLWithPath: "/Media/Mux_Project/Subtitles")
+        let fontsDir = URL(fileURLWithPath: "/Media/Mux_Project/Fonts")
+
+        model.isSeededSyntheticMuxBrowser = true
+        model.manualMuxBrowserHistory = FileBrowserHistory(current: root, backStack: [mediaParent])
+        model.manualMuxBrowserFilter = .all
+        model.manualMuxBrowserSearch = ""
+        model.manualMuxBrowserExpandedPaths = [vidDir.path, fontsDir.path]
+
+        let selectedFont = FileBrowserEntry(
+            url: fontsDir.appendingPathComponent("ClearSans-Bold.ttf"),
+            isDirectory: false,
+            fileSizeBytes: 184_000
+        )
+        model.manualMuxBrowserSelection = FileBrowserSelectionState()
+        model.manualMuxBrowserSelection.plainClick(selectedFont)
+        model.manualMuxBrowserDirectoryCache = [
+            mediaParent.path: [
+                FileBrowserEntry(url: root, isDirectory: true),
+            ],
+            root.path: [
+                FileBrowserEntry(url: fontsDir, isDirectory: true),
+                FileBrowserEntry(url: subDir, isDirectory: true),
+                FileBrowserEntry(url: vidDir, isDirectory: true),
+            ],
+            vidDir.path: [
+                FileBrowserEntry(url: vidDir.appendingPathComponent("Sample.BD.01.1080p.mkv"), isDirectory: false, fileSizeBytes: 4_820_000_000),
+                FileBrowserEntry(url: vidDir.appendingPathComponent("Sample.BD.02.1080p.mkv"), isDirectory: false, fileSizeBytes: 4_790_000_000),
+                FileBrowserEntry(url: vidDir.appendingPathComponent("Sample.BD.03.1080p.mkv"), isDirectory: false, fileSizeBytes: 4_910_000_000),
+                FileBrowserEntry(url: vidDir.appendingPathComponent("Sample.BD.04.1080p.mkv"), isDirectory: false, fileSizeBytes: 4_680_000_000),
+            ],
+            subDir.path: [
+                FileBrowserEntry(url: subDir.appendingPathComponent("Ep01_EN.ass"), isDirectory: false, fileSizeBytes: 64_200),
+                FileBrowserEntry(url: subDir.appendingPathComponent("Ep02_EN.ass"), isDirectory: false, fileSizeBytes: 68_500),
+                FileBrowserEntry(url: subDir.appendingPathComponent("Ep03_EN.ass"), isDirectory: false, fileSizeBytes: 71_100),
+                FileBrowserEntry(url: subDir.appendingPathComponent("Ep01_Signs.ass"), isDirectory: false, fileSizeBytes: 18_400),
+                FileBrowserEntry(url: subDir.appendingPathComponent("Ep02_Signs.ass"), isDirectory: false, fileSizeBytes: 21_200),
+            ],
+            fontsDir.path: [
+                FileBrowserEntry(url: fontsDir.appendingPathComponent("ClearSans-Regular.ttf"), isDirectory: false, fileSizeBytes: 176_000),
+                selectedFont,
+                FileBrowserEntry(url: fontsDir.appendingPathComponent("TitleSigns-Heavy.otf"), isDirectory: false, fileSizeBytes: 210_000),
+            ],
+        ]
+
+        var subCols = [
+            ManualMuxSubtitleColumn(
+                config: MuxSubtitleTrackConfig(language: "eng", isDefault: true, isForced: false, trackName: "Dialogue"),
+                cells: [
+                    ManualBatchCell(url: subDir.appendingPathComponent("Ep01_EN.ass")),
+                    ManualBatchCell(url: subDir.appendingPathComponent("Ep02_EN.ass")),
+                    ManualBatchCell(url: nil),
+                    ManualBatchCell(url: subDir.appendingPathComponent("Ep03_EN.ass")),
+                ]
+            )
+        ]
+        if includeExtraSubtitleTrack {
+            subCols.append(
+                ManualMuxSubtitleColumn(
+                    config: MuxSubtitleTrackConfig(language: "eng", isDefault: false, isForced: true, trackName: "Signs"),
+                    cells: [
+                        ManualBatchCell(url: subDir.appendingPathComponent("Ep01_Signs.ass")),
+                        ManualBatchCell(url: subDir.appendingPathComponent("Ep02_Signs.ass")),
+                    ]
+                )
+            )
+        }
+
+        let videos = [
+            ManualBatchCell(url: vidDir.appendingPathComponent("Sample.BD.01.1080p.mkv")),
+            ManualBatchCell(url: vidDir.appendingPathComponent("Sample.BD.02.1080p.mkv")),
+            ManualBatchCell(url: vidDir.appendingPathComponent("Sample.BD.03.1080p.mkv")),
+            ManualBatchCell(url: vidDir.appendingPathComponent("Sample.BD.04.1080p.mkv")),
+        ]
+
+        model.manualMuxColumns = ManualMuxColumns(videos: videos, subtitleColumns: subCols)
+        model.manualMuxAttachments = [
+            fontsDir.appendingPathComponent("ClearSans-Regular.ttf"),
+            fontsDir.appendingPathComponent("ClearSans-Bold.ttf"),
+            fontsDir.appendingPathComponent("TitleSigns-Heavy.otf"),
+        ]
+        model.manualMuxJobs = []
+        model.syncManualMuxJobs()
+
+        if let firstJob = model.manualMuxJobs.first {
+            firstJob.status = .succeeded
+            firstJob.progress = 1.0
+            firstJob.mergedFilepath = "/Media/Mux_Project/Videos_BD/Merged Files/Sample.BD.01.1080p.mkv"
+        }
+        model.selectedManualMuxRowIndex = 0
+        model.selectedManualMuxColumn = .video
+        if let firstCell = videos.first {
+            model.selectedManualMuxCellIDs = [firstCell.id]
+        }
+        model.syncMenuState()
     }
 
     static func populateManualBatch(

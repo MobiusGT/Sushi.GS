@@ -3,6 +3,7 @@ import Observation
 import SushiGSKit
 
 enum DependencyState: Equatable {
+    case unchecked
     case checking
     case installed
     case updateAvailable(latest: String)
@@ -17,9 +18,25 @@ enum DependencyState: Equatable {
         }
     }
 
+    /// True only once a check has explicitly confirmed a tool is missing or broken.
+    /// `.unchecked`, `.checking`, and `.installing` are intentionally neutral outside the Dependencies tab.
+    var isConfirmedMissing: Bool {
+        switch self {
+        case .missing, .failed: true
+        default: false
+        }
+    }
+
+    var isPendingCheck: Bool {
+        switch self {
+        case .unchecked, .checking: true
+        default: false
+        }
+    }
+
     var badgeText: String {
         switch self {
-        case .checking: "Checking…"
+        case .unchecked, .checking: "Checking…"
         case .installed: "Installed"
         case let .updateAvailable(latest): "Update \(latest)"
         case .missing: "Missing"
@@ -31,7 +48,7 @@ enum DependencyState: Equatable {
 
 struct DependencyRecord: Identifiable {
     let id: DependencyID
-    var state: DependencyState = .checking
+    var state: DependencyState = .unchecked
     var version: String?
     var resolvedPath: String?
     var detail: String = ""
@@ -50,6 +67,8 @@ final class DependencyManager {
     private(set) var records: [DependencyID: DependencyRecord] = Dictionary(
         uniqueKeysWithValues: DependencyID.allCases.map { ($0, DependencyRecord(id: $0)) }
     )
+    private(set) var hasCompletedInitialCheck = false
+    private(set) var isChecking = false
     private(set) var isBusy = false
     private(set) var activeTaskDescription: String?
     private(set) var installLogs: [String] = []
@@ -71,12 +90,34 @@ final class DependencyManager {
         DependencyID.allCases.filter { !$0.isRequired }.compactMap { records[$0] }
     }
 
+    /// Required Sync dependencies confirmed missing AFTER the initial check completes.
+    /// Always empty while the silent startup check is still running.
+    var confirmedMissingRequiredDependencies: [DependencyRecord] {
+        guard hasCompletedInitialCheck else { return [] }
+        return orderedRequired.filter { $0.state.isConfirmedMissing }
+    }
+
     var missingRequiredDependencies: [DependencyRecord] {
-        orderedRequired.filter { !$0.state.isReady }
+        confirmedMissingRequiredDependencies
+    }
+
+    /// True only when Sync tabs and sidebar should surface a missing-dependency warning.
+    var shouldShowMissingRequiredWarning: Bool {
+        !confirmedMissingRequiredDependencies.isEmpty
+    }
+
+    /// True only when Mux tabs (Auto Mux / Manual Mux) should surface a missing `mkvmerge` warning.
+    var shouldShowMissingMKVMergeWarning: Bool {
+        guard hasCompletedInitialCheck else { return false }
+        return records[.mkvmerge]?.state.isConfirmedMissing == true
     }
 
     var allRequiredReady: Bool {
-        missingRequiredDependencies.isEmpty
+        orderedRequired.allSatisfy { $0.state.isReady }
+    }
+
+    var isMKVMergeReady: Bool {
+        isInstalled(.mkvmerge)
     }
 
     func isInstalled(_ id: DependencyID) -> Bool {
@@ -145,11 +186,33 @@ final class DependencyManager {
             id: .aegisubCLI, state: .missing, version: nil, resolvedPath: nil,
             detail: "Optional — no official macOS arm64 prebuilt binary; build or pick custom path", isManagedByApp: false
         )
+        hasCompletedInitialCheck = true
+        isChecking = false
+    }
+
+    /// Simulates the silent in-flight startup check state for snapshots and self-tests.
+    func applySilentStartupCheckState() {
+        hasCompletedInitialCheck = false
+        isChecking = true
+        for id in DependencyID.allCases {
+            records[id] = DependencyRecord(id: id, state: .checking)
+        }
     }
 
     // MARK: - Refresh & Verify All
 
     func refreshAll(config: AppConfiguration, checkRemoteUpdates: Bool = true) async {
+        isChecking = true
+        for id in DependencyID.allCases {
+            if records[id]?.state == .unchecked {
+                records[id]?.state = .checking
+            }
+        }
+        defer {
+            hasCompletedInitialCheck = true
+            isChecking = false
+        }
+
         let resolver = BinaryResolver(paths: paths, overrides: config.binaryOverrides)
 
         // 1. Check uv

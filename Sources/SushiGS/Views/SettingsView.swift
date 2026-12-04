@@ -453,16 +453,21 @@ private struct DependenciesSettingsTab: View {
         Section("Status Summary") {
             LabeledContent("Required runtime") {
                 HStack(spacing: Space.sm) {
-                    Text(deps.allRequiredReady ? "Ready" : "\(deps.missingRequiredDependencies.count) missing")
-                        .foregroundStyle(deps.allRequiredReady ? Surfaces.statusSuccess : Surfaces.statusWarning)
+                    if !deps.hasCompletedInitialCheck || deps.isChecking {
+                        Text("Checking…")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(deps.allRequiredReady ? "Ready" : "\(deps.confirmedMissingRequiredDependencies.count) missing")
+                            .foregroundStyle(deps.allRequiredReady ? Surfaces.statusSuccess : Surfaces.statusWarning)
+                    }
                     Button("Refresh & Verify") {
                         Task { await deps.refreshAll(config: model.config, checkRemoteUpdates: true) }
                     }
                     .controlSize(.small)
-                    .disabled(deps.isBusy)
+                    .disabled(deps.isBusy || deps.isChecking)
                 }
             }
-            if !deps.allRequiredReady {
+            if deps.shouldShowMissingRequiredWarning {
                 Button("Install Required Dependencies") {
                     Task { await deps.installAllRequired(config: model.config) }
                 }

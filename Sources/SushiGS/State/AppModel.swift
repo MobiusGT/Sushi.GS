@@ -9,6 +9,8 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
     case singleEpisode
     case autoBatch
     case manualBatch
+    case autoMux
+    case manualMux
     case dependencies
 
     var id: String { rawValue }
@@ -18,6 +20,8 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
         case .singleEpisode: "Single Episode"
         case .autoBatch: "Auto Batch"
         case .manualBatch: "Manual Batch"
+        case .autoMux: "Auto Mux"
+        case .manualMux: "Manual Mux"
         case .dependencies: "Dependencies"
         }
     }
@@ -27,8 +31,14 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
         case .singleEpisode: "film"
         case .autoBatch: "square.stack.3d.up"
         case .manualBatch: "rectangle.split.3x1"
+        case .autoMux: "film.stack"
+        case .manualMux: "rectangle.split.2x1"
         case .dependencies: "shippingbox"
         }
+    }
+
+    var isMuxTab: Bool {
+        self == .autoMux || self == .manualMux
     }
 }
 
@@ -106,6 +116,7 @@ enum LogFilter: String, CaseIterable, Identifiable {
 @MainActor
 final class MenuState: ObservableObject {
     static let shared = MenuState()
+    @Published var primaryRunTitle = "Run Sync"
     @Published var canRun = false
     @Published var isRunning = false
     @Published var isPaused = false
@@ -114,7 +125,10 @@ final class MenuState: ObservableObject {
     @Published var canClearSingle = false
     @Published var canClearBatch = false
     @Published var canClearManualBatch = false
+    @Published var canClearAutoMux = false
+    @Published var canClearManualMux = false
     @Published var unverifiedBatchCount = 0
+    @Published var unverifiedAutoMuxCount = 0
     @Published var hasLogs = false
     @Published var selectedBatchCount = 0
 }
@@ -197,21 +211,65 @@ final class AppModel {
     var manualBrowserDirectoryCache: [String: [FileBrowserEntry]] = [:]
     var isSeededSyntheticBrowser = false
 
+    // Auto Mux intake, multi-subtitle pairing, Batch Attachments & queue state
+    var autoMuxVideoFolder: URL?
+    var autoMuxStagedVideos: [URL] = []
+    var autoMuxSubtitleSlots: [AutoMuxSubtitleSlot] = [
+        AutoMuxSubtitleSlot(config: MuxSubtitleTrackConfig(language: "eng", isDefault: true, isForced: false, trackName: ""))
+    ]
+    var autoMuxAttachments: [URL] = [] {
+        didSet { syncMenuState() }
+    }
+    var isAutoMuxInQueueStage = false {
+        didSet { syncMenuState() }
+    }
+    var autoMuxJobs: [MuxJob] = [] {
+        didSet { syncMenuState() }
+    }
+    var selectedAutoMuxJobIDs: Set<UUID> = [] {
+        didSet { syncMenuState() }
+    }
+    var showClearAutoMuxConfirmation = false
+
+    // Manual Mux dynamic columns, Batch Attachments & File Browser state
+    var manualMuxColumns = ManualMuxColumns()
+    var manualMuxAttachments: [URL] = [] {
+        didSet { syncMenuState() }
+    }
+    var manualMuxJobs: [MuxJob] = [] {
+        didSet { syncMenuState() }
+    }
+    var selectedManualMuxRowIndex: Int? {
+        didSet { syncMenuState() }
+    }
+    var selectedManualMuxColumn: ManualMuxColumnID?
+    var selectedManualMuxCellIDs: Set<UUID> = []
+    var showClearManualMuxConfirmation = false
+
+    var manualMuxBrowserHistory = FileBrowserHistory()
+    var manualMuxBrowserRootURL: URL? { manualMuxBrowserHistory.current }
+    var manualMuxBrowserFilter: FileBrowserFilter = .all
+    var manualMuxBrowserSearch: String = ""
+    var manualMuxBrowserExpandedPaths: Set<String> = []
+    var manualMuxBrowserSelection = FileBrowserSelectionState()
+    var manualMuxBrowserDirectoryCache: [String: [FileBrowserEntry]] = [:]
+    var isSeededSyntheticMuxBrowser = false
+
     // Shared media probe cache by file path so Manual Batch reorders resolve tracks immediately
     @ObservationIgnored private var probeCache: [String: MediaProbeResult] = [:]
     @ObservationIgnored private var manualProbeTask: Task<Void, Never>?
 
     // Queue runner state
-    private(set) var isRunning = false {
+    var isRunning = false {
         didSet { syncMenuState() }
     }
-    private(set) var isPaused = false {
+    var isPaused = false {
         didSet { syncMenuState() }
     }
-    private(set) var isCancelling = false
-    private(set) var activeJobID: UUID?
-    @ObservationIgnored private var runningTask: Task<Void, Never>?
-    @ObservationIgnored private var cancelRequested = false
+    var isCancelling = false
+    var activeJobID: UUID?
+    @ObservationIgnored var runningTask: Task<Void, Never>?
+    @ObservationIgnored var cancelRequested = false
 
     // Global log stream across all runs
     var globalLogs: [LogEntry] = [] {
@@ -244,10 +302,9 @@ final class AppModel {
         if ProcessInfo.processInfo.environment["APP_SEED"] == "1" {
             return
         }
+        // Run completely silently in the background without stealing focus, showing startup
+        // spinners, or hijacking sidebar navigation. Warnings surface only after confirmation.
         await dependencies.refreshAll(config: config, checkRemoteUpdates: true)
-        if !dependencies.allRequiredReady {
-            sidebar = .dependencies
-        }
         syncMenuState()
     }
 
@@ -276,11 +333,61 @@ final class AppModel {
                 return active
             }
             return manualJobs.first
+        case .autoMux, .manualMux:
+            return nil
         case .dependencies:
             if singleJob.sourceURL != nil { return singleJob }
             if let firstAuto = batchJobs.first { return firstAuto }
             return manualJobs.first
         }
+    }
+
+    var focusedMuxJob: MuxJob? {
+        switch sidebar {
+        case .autoMux:
+            if let firstID = selectedAutoMuxJobIDs.first,
+               let match = autoMuxJobs.first(where: { $0.id == firstID }) {
+                return match
+            }
+            if let activeID = activeJobID,
+               let active = autoMuxJobs.first(where: { $0.id == activeID }) {
+                return active
+            }
+            return autoMuxJobs.first
+        case .manualMux:
+            if let idx = selectedManualMuxRowIndex, manualMuxJobs.indices.contains(idx) {
+                return manualMuxJobs[idx]
+            }
+            if let activeID = activeJobID,
+               let active = manualMuxJobs.first(where: { $0.id == activeID }) {
+                return active
+            }
+            return manualMuxJobs.first
+        case .dependencies:
+            return autoMuxJobs.first ?? manualMuxJobs.first
+        default:
+            return nil
+        }
+    }
+
+    var focusedLogEntries: [LogEntry] {
+        if let job = focusedJob {
+            return job.logs
+        }
+        if let muxJob = focusedMuxJob {
+            return muxJob.logs
+        }
+        return []
+    }
+
+    var focusedLogTitle: String {
+        if let job = focusedJob {
+            return job.displayTitle
+        }
+        if let muxJob = focusedMuxJob {
+            return muxJob.displayTitle
+        }
+        return "GasStationSushi"
     }
 
     var windowSubtitle: String {
@@ -322,8 +429,15 @@ final class AppModel {
                 return "\(complete) \(complete == 1 ? "Pair" : "Pairs") Ready"
             }
             return "\(totalRows) Rows · \(complete) Ready"
+        case .autoMux:
+            return autoMuxWindowSubtitle
+        case .manualMux:
+            return manualMuxWindowSubtitle
         case .dependencies:
-            let missing = dependencies.missingRequiredDependencies.count
+            if !dependencies.hasCompletedInitialCheck || dependencies.isChecking {
+                return "Checking Dependencies…"
+            }
+            let missing = dependencies.confirmedMissingRequiredDependencies.count
             return missing == 0 ? "Dependencies Ready" : "\(missing) Required Missing"
         }
     }
@@ -878,7 +992,7 @@ final class AppModel {
         syncMenuState()
     }
 
-    private func uniqueURLs(_ urls: [URL]) -> [URL] {
+    func uniqueURLs(_ urls: [URL]) -> [URL] {
         var seen: Set<String> = []
         return urls.compactMap { raw -> URL? in
             let normalized = ((raw as NSURL).filePathURL ?? raw).standardizedFileURL
@@ -1221,6 +1335,7 @@ final class AppModel {
                 case .all: break
                 case .video: guard entry.isMedia else { return false }
                 case .subtitles: guard entry.isSubtitle else { return false }
+                case .attachments: guard entry.isAttachment else { return false }
                 }
             }
             if !trimmedQuery.isEmpty && !entry.name.localizedCaseInsensitiveContains(trimmedQuery) {
@@ -1587,6 +1702,10 @@ final class AppModel {
             startBatchQueue()
         case .manualBatch:
             startManualBatchQueue()
+        case .autoMux:
+            startAutoMuxQueue()
+        case .manualMux:
+            startManualMuxQueue()
         case .dependencies:
             Task { await dependencies.installAllRequired(config: config) }
         }
@@ -1755,6 +1874,10 @@ final class AppModel {
                 batchJobs[idx].stageDetail = "Cancelling and cleaning up temporary files…"
             } else if let idx = manualJobs.firstIndex(where: { $0.id == activeID }) {
                 manualJobs[idx].stageDetail = "Cancelling and cleaning up temporary files…"
+            } else if let idx = autoMuxJobs.firstIndex(where: { $0.id == activeID }) {
+                autoMuxJobs[idx].stageDetail = "Cancelling and cleaning up partial MKV…"
+            } else if let idx = manualMuxJobs.firstIndex(where: { $0.id == activeID }) {
+                manualMuxJobs[idx].stageDetail = "Cancelling and cleaning up partial MKV…"
             }
         }
         workerClient.cancelActiveJob()
@@ -1777,6 +1900,10 @@ final class AppModel {
             if count > 0 {
                 startManualBatchQueue()
             }
+        case .autoMux:
+            retryAutoMuxFailedOrWarned()
+        case .manualMux:
+            retryManualMuxFailedOrWarned()
         case .autoBatch, .dependencies:
             var count = 0
             for job in batchJobs where job.hasPairedFiles && (job.status == .failed || job.status == .warned || job.status == .cancelled) {
@@ -1812,6 +1939,8 @@ final class AppModel {
         case .autoBatch, .dependencies:
             let selected = batchJobs.filter { selectedBatchJobIDs.contains($0.id) && $0.canMergeManually }
             targets = selected.isEmpty ? batchJobs.filter(\.canMergeManually) : selected
+        case .autoMux, .manualMux:
+            targets = []
         }
 
         guard !targets.isEmpty else {
@@ -1995,7 +2124,7 @@ final class AppModel {
     func activeLogEntries() -> [LogEntry] {
         let base: [LogEntry] = switch logScope {
         case .selectedJob:
-            focusedJob?.logs ?? []
+            focusedLogEntries
         case .global:
             globalLogs
         }
@@ -2027,6 +2156,18 @@ final class AppModel {
         }
     }
 
+    func jumpToMuxWarning(_ warning: SyncWarning, in job: MuxJob) {
+        showInspector = true
+        logScope = .selectedJob
+        logFilter = .all
+        logSearch = ""
+        highlightedLineIndex = warning.lineIndex
+        if let entry = job.logs.first(where: { $0.lineIndex == warning.lineIndex })
+            ?? job.logs.first(where: { $0.severity == .warning }) {
+            highlightedLogID = entry.id
+        }
+    }
+
     func copyCurrentLogsToPasteboard() {
         let text = activeLogEntries().map { "[\($0.source)] \($0.line)" }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
@@ -2037,7 +2178,7 @@ final class AppModel {
     func exportCurrentLogs() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.log, .plainText]
-        let baseName = focusedJob?.displayTitle ?? "GasStationSushi"
+        let baseName = focusedLogTitle
         panel.nameFieldStringValue = "\(baseName).log"
         if panel.runModal() == .OK, let url = panel.url {
             let text = activeLogEntries().map { "[\($0.timestamp)] [\($0.severity.rawValue.uppercased())] [\($0.source)] \($0.line)" }.joined(separator: "\n")
@@ -2122,6 +2263,7 @@ final class AppModel {
 
     func syncMenuState() {
         let menu = MenuState.shared
+        menu.primaryRunTitle = sidebar.isMuxTab ? "Run Mux" : "Run Sync"
         menu.isRunning = isRunning
         menu.isPaused = isPaused
         menu.selectedBatchCount = selectedBatchJobIDs.count
@@ -2129,7 +2271,13 @@ final class AppModel {
         menu.canClearSingle = !isRunning && singleJob.hasAnyStateToClear
         menu.canClearBatch = !isRunning && (isBatchInQueueStage || hasAnyStagedBatchFolder)
         menu.canClearManualBatch = !isRunning && !manualColumns.isEmpty
+        menu.canClearAutoMux = !isRunning && (isAutoMuxInQueueStage || hasAnyStagedAutoMuxInput)
+        menu.canClearManualMux = !isRunning && (!manualMuxColumns.isEmpty || !manualMuxAttachments.isEmpty)
         menu.unverifiedBatchCount = unverifiedBatchCount
+        menu.unverifiedAutoMuxCount = unverifiedAutoMuxCount
+
+        let hasAutoMuxAtt = !autoMuxAttachments.isEmpty
+        let hasManualMuxAtt = !manualMuxAttachments.isEmpty
 
         switch sidebar {
         case .singleEpisode:
@@ -2144,8 +2292,24 @@ final class AppModel {
             menu.canRun = !isRunning && manualJobs.contains(where: { $0.hasPairedFiles && ($0.status == .pending || $0.status == .cancelled) }) && dependencies.allRequiredReady
             menu.canRetry = !isRunning && manualJobs.contains(where: { $0.hasPairedFiles && ($0.status == .failed || $0.status == .warned || $0.status == .cancelled) })
             menu.canMerge = !isRunning && manualJobs.contains(where: \.canMergeManually) && dependencies.isInstalled(.mkvmerge)
+        case .autoMux:
+            menu.canRun = !isRunning
+                && isAutoMuxInQueueStage
+                && autoMuxJobs.contains(where: { $0.isRunnable(hasBatchAttachments: hasAutoMuxAtt) && ($0.status == .pending || $0.status == .cancelled) })
+                && dependencies.isMKVMergeReady
+            menu.canRetry = !isRunning
+                && isAutoMuxInQueueStage
+                && autoMuxJobs.contains(where: { $0.isRunnable(hasBatchAttachments: hasAutoMuxAtt) && ($0.status == .failed || $0.status == .warned || $0.status == .cancelled) })
+            menu.canMerge = false
+        case .manualMux:
+            menu.canRun = !isRunning
+                && manualMuxJobs.contains(where: { $0.isRunnable(hasBatchAttachments: hasManualMuxAtt) && ($0.status == .pending || $0.status == .cancelled) })
+                && dependencies.isMKVMergeReady
+            menu.canRetry = !isRunning
+                && manualMuxJobs.contains(where: { $0.isRunnable(hasBatchAttachments: hasManualMuxAtt) && ($0.status == .failed || $0.status == .warned || $0.status == .cancelled) })
+            menu.canMerge = false
         case .dependencies:
-            menu.canRun = !dependencies.isBusy && !dependencies.allRequiredReady
+            menu.canRun = !dependencies.isBusy && dependencies.shouldShowMissingRequiredWarning
             menu.canRetry = false
             menu.canMerge = false
         }

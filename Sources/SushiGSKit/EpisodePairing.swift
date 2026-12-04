@@ -854,6 +854,271 @@ public enum EpisodePairing {
         }
     }
 
+    /// Auto Mux pairing draft representing 1 video paired against 1 or more optional subtitle tracks.
+    public struct AutoMuxPairedDraft: Identifiable, Hashable, Sendable {
+        public var id: UUID
+        public var episodeKey: EpisodeKey?
+        public var videoFile: URL?
+        public var subtitleFiles: [URL?]
+        public var subtitleMatchKinds: [PairMatchKind]
+        public var matchKind: PairMatchKind
+        public var isVerified: Bool
+
+        public init(
+            id: UUID = UUID(),
+            episodeKey: EpisodeKey? = nil,
+            videoFile: URL? = nil,
+            subtitleFiles: [URL?] = [],
+            subtitleMatchKinds: [PairMatchKind] = [],
+            matchKind: PairMatchKind = .unmatched,
+            isVerified: Bool = false
+        ) {
+            self.id = id
+            self.episodeKey = episodeKey
+            self.videoFile = videoFile
+            self.subtitleFiles = subtitleFiles
+            self.subtitleMatchKinds = subtitleMatchKinds
+            self.matchKind = matchKind
+            self.isVerified = isVerified
+        }
+    }
+
+    private struct MutableMuxRow {
+        var video: FileMetadata?
+        var subtitles: [FileMetadata?]
+        var subtitleMatchKinds: [PairMatchKind?]
+        var episodeKey: EpisodeKey?
+
+        var season: Int? {
+            if let s = episodeKey?.season { return s }
+            if let s = video?.season { return s }
+            return subtitles.compactMap { $0?.season }.first
+        }
+
+        var titleTokens: Set<String> {
+            var merged: Set<String> = []
+            if let v = video { merged.formUnion(v.titleTokens) }
+            for sub in subtitles.compactMap({ $0 }) { merged.formUnion(sub.titleTokens) }
+            return merged
+        }
+
+        var rawTokens: Set<String> {
+            var merged: Set<String> = []
+            if let v = video { merged.formUnion(v.rawTokens) }
+            for sub in subtitles.compactMap({ $0 }) { merged.formUnion(sub.rawTokens) }
+            return merged
+        }
+
+        var specialCats: Set<String> {
+            var merged: Set<String> = []
+            if let v = video { merged.formUnion(v.specialCats) }
+            for sub in subtitles.compactMap({ $0 }) { merged.formUnion(sub.specialCats) }
+            return merged
+        }
+    }
+
+    /// Multi-tier season-aware pairing for Auto Mux: pairs a list of videos against 1..N subtitle track lists,
+    /// reusing the exact same Tier 1 (exact stem) -> Tier 2a (season+ep) -> Tier 2b (ep) -> Tier 3 (title similarity)
+    /// cascade and strict season mismatch rule as `pairFiles`. Supports Video + Attachments-only (empty subtitle lists).
+    public static func pairForMux(
+        videos: [URL],
+        subtitleTrackLists: [[URL]]
+    ) -> [AutoMuxPairedDraft] {
+        let trackCount = max(subtitleTrackLists.count, 1)
+        let normalizedLists: [[URL]] = subtitleTrackLists.isEmpty
+            ? [[]]
+            : subtitleTrackLists
+
+        let sortedVideos = videos.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+        let videoMeta = sortedVideos.map(FileMetadata.init(url:))
+
+        var rows: [MutableMuxRow] = videoMeta.map { meta in
+            MutableMuxRow(
+                video: meta,
+                subtitles: Array(repeating: nil, count: trackCount),
+                subtitleMatchKinds: Array(repeating: nil, count: trackCount),
+                episodeKey: meta.episodeKey
+            )
+        }
+
+        let activeTrackIndices = normalizedLists.indices.filter { !normalizedLists[$0].isEmpty }
+
+        for trackIdx in activeTrackIndices {
+            let sortedSubs = normalizedLists[trackIdx].sorted {
+                $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+            }
+            let subMeta = sortedSubs.map(FileMetadata.init(url:))
+            var usedSubs: Set<URL> = []
+
+            // Tier 1: Exact filename or exact stem ignoring extension
+            for rowIdx in rows.indices where rows[rowIdx].subtitles[trackIdx] == nil {
+                let row = rows[rowIdx]
+                let exactCandidate = subMeta.first { sub in
+                    guard !usedSubs.contains(sub.url),
+                          !seasonsConflict(row.season, sub.season) else { return false }
+                    if let vid = row.video, isExactFilenameMatch(source: vid.url, target: sub.url) {
+                        return true
+                    }
+                    for otherSub in row.subtitles.compactMap({ $0 }) {
+                        if isExactFilenameMatch(source: otherSub.url, target: sub.url) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                if let sub = exactCandidate {
+                    usedSubs.insert(sub.url)
+                    rows[rowIdx].subtitles[trackIdx] = sub
+                    rows[rowIdx].subtitleMatchKinds[trackIdx] = .exactFilename
+                    if rows[rowIdx].episodeKey == nil {
+                        rows[rowIdx].episodeKey = sub.episodeKey
+                    }
+                }
+            }
+
+            // Tier 2a: Explicit matching season + normalized episode number
+            for rowIdx in rows.indices where rows[rowIdx].subtitles[trackIdx] == nil {
+                let row = rows[rowIdx]
+                guard let rowKey = row.episodeKey, let rowSeason = row.season else { continue }
+                let candidates = subMeta.filter { sub in
+                    guard !usedSubs.contains(sub.url),
+                          let subKey = sub.episodeKey,
+                          let subSeason = sub.season else { return false }
+                    return rowSeason == subSeason
+                        && rowKey.episode == subKey.episode
+                        && rowKey.specialTag == subKey.specialTag
+                }
+                if let best = bestByTitleSimilarity(for: row.titleTokens, rawReferenceTokens: row.rawTokens, among: candidates) {
+                    usedSubs.insert(best.url)
+                    rows[rowIdx].subtitles[trackIdx] = best
+                    rows[rowIdx].subtitleMatchKinds[trackIdx] = .episodeRegex
+                }
+            }
+
+            // Tier 2b: Normalized episode number with non-conflicting season
+            for rowIdx in rows.indices where rows[rowIdx].subtitles[trackIdx] == nil {
+                let row = rows[rowIdx]
+                guard let rowKey = row.episodeKey else { continue }
+                let candidates = subMeta.filter { sub in
+                    guard !usedSubs.contains(sub.url),
+                          let subKey = sub.episodeKey,
+                          !seasonsConflict(row.season, sub.season) else { return false }
+                    return rowKey.episode == subKey.episode
+                        && rowKey.specialTag == subKey.specialTag
+                }
+                if let best = bestByTitleSimilarity(for: row.titleTokens, rawReferenceTokens: row.rawTokens, among: candidates) {
+                    usedSubs.insert(best.url)
+                    rows[rowIdx].subtitles[trackIdx] = best
+                    rows[rowIdx].subtitleMatchKinds[trackIdx] = .episodeRegex
+                    if rowKey.season == nil, let subSeason = best.season {
+                        rows[rowIdx].episodeKey = EpisodeKey(
+                            season: subSeason,
+                            episode: rowKey.episode,
+                            specialTag: rowKey.specialTag
+                        )
+                    }
+                }
+            }
+
+            // Tier 3: Conservative title similarity fallback for non-numbered specials
+            for rowIdx in rows.indices where rows[rowIdx].subtitles[trackIdx] == nil {
+                let row = rows[rowIdx]
+                guard row.episodeKey == nil else { continue }
+                let rowTokens = row.titleTokens
+                let rowCats = row.specialCats
+                let candidates = subMeta.filter { sub in
+                    guard !usedSubs.contains(sub.url),
+                          sub.episodeKey == nil,
+                          !seasonsConflict(row.season, sub.season) else { return false }
+                    if !rowCats.isEmpty && !sub.specialCats.isEmpty && rowCats.isDisjoint(with: sub.specialCats) {
+                        return false
+                    }
+                    return titleSimilarity(rowTokens, sub.titleTokens) >= 0.60
+                }
+                if let best = bestByTitleSimilarity(for: rowTokens, rawReferenceTokens: row.rawTokens, among: candidates) {
+                    usedSubs.insert(best.url)
+                    rows[rowIdx].subtitles[trackIdx] = best
+                    rows[rowIdx].subtitleMatchKinds[trackIdx] = .titleSimilarity
+                }
+            }
+
+            // Remaining unmatched subtitles become explicit orphan rows ("No match found" for video)
+            for sub in subMeta where !usedSubs.contains(sub.url) {
+                var subs: [FileMetadata?] = Array(repeating: nil, count: trackCount)
+                var kinds: [PairMatchKind?] = Array(repeating: nil, count: trackCount)
+                subs[trackIdx] = sub
+                kinds[trackIdx] = .unmatched
+                rows.append(
+                    MutableMuxRow(
+                        video: nil,
+                        subtitles: subs,
+                        subtitleMatchKinds: kinds,
+                        episodeKey: sub.episodeKey
+                    )
+                )
+            }
+        }
+
+        let drafts: [AutoMuxPairedDraft] = rows.map { row in
+            let finalMatchKind: PairMatchKind
+            let isVerified: Bool
+
+            if activeTrackIndices.isEmpty {
+                // Video + Attachments-only mode (no subtitle folder staged)
+                if row.video != nil {
+                    finalMatchKind = .exactFilename
+                    isVerified = true
+                } else {
+                    finalMatchKind = .unmatched
+                    isVerified = false
+                }
+            } else {
+                let allActiveMatched = row.video != nil && activeTrackIndices.allSatisfy { row.subtitles[$0] != nil }
+                if allActiveMatched {
+                    let combined = activeTrackIndices.reduce(PairMatchKind.exactFilename) { acc, idx in
+                        PairMatchKind.combined(acc, row.subtitleMatchKinds[idx] ?? .unmatched)
+                    }
+                    finalMatchKind = combined
+                    isVerified = (combined == .exactFilename)
+                } else {
+                    finalMatchKind = .unmatched
+                    isVerified = false
+                }
+            }
+
+            return AutoMuxPairedDraft(
+                episodeKey: row.episodeKey,
+                videoFile: row.video?.url,
+                subtitleFiles: row.subtitles.map { $0?.url },
+                subtitleMatchKinds: row.subtitleMatchKinds.map { $0 ?? .unmatched },
+                matchKind: finalMatchKind,
+                isVerified: isVerified
+            )
+        }
+
+        return drafts.sorted { lhs, rhs in
+            switch (lhs.episodeKey, rhs.episodeKey) {
+            case let (l?, r?):
+                if l != r { return l < r }
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            case (.none, .none):
+                break
+            }
+            let lName = lhs.videoFile?.lastPathComponent
+                ?? lhs.subtitleFiles.compactMap({ $0 }).first?.lastPathComponent
+                ?? ""
+            let rName = rhs.videoFile?.lastPathComponent
+                ?? rhs.subtitleFiles.compactMap({ $0 }).first?.lastPathComponent
+                ?? ""
+            return lName.localizedStandardCompare(rName) == .orderedAscending
+        }
+    }
+
     private static func bestByTitleSimilarity(
         for referenceTokens: Set<String>,
         rawReferenceTokens: Set<String> = [],
